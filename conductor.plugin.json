@@ -9,7 +9,9 @@
   },
   "frontend": {
     "path": "/",
-    "navLabel": "Code Git"
+    "navLabel": "Git",
+    "category": "Project",
+    "icon": "git-branch"
   },
   "menuItems": [
     { "label": "Open repository", "scope": "project", "path": "/" },
