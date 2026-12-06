@@ -15,7 +15,7 @@ const TOP = ['id', 'name', 'version', 'pluginApi', 'backend', 'frontend', 'mcp',
 test('the manifest uses only keys cc accepts, and is a UI-only plugin (no MCP tools)', () => {
   for (const k of Object.keys(manifest)) assert.ok(TOP.includes(k), k);
   for (const k of Object.keys(manifest.backend)) assert.ok(['start', 'healthPath', 'readyWhen'].includes(k), k);
-  for (const k of Object.keys(manifest.frontend)) assert.ok(['path', 'navLabel', 'keepAlive'].includes(k), k);
+  for (const k of Object.keys(manifest.frontend)) assert.ok(['path', 'navLabel', 'keepAlive', 'icon', 'category'].includes(k), k);
   assert.equal(manifest.id, 'code-git');
   assert.equal(manifest.pluginApi, 1);
   assert.equal('mcp' in manifest, false);
