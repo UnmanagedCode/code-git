@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { useMenuPending } from '@/features/links/menu';
 import { cn } from '@/lib/utils';
 import { activeTab, useTabs } from '@/state/tabs';
 import { COMMANDS, filterCommands, filterPicks, titleOf, type Command, type PickItem } from './commands';
@@ -18,7 +19,10 @@ interface PickStage { command: Command; items: PickItem[] | null; error: string 
 
 export function CommandPalette() {
   const open = useOverlay() === 'palette';
-  const tab = activeTab(useTabs());
+  const tabs = useTabs();
+  // While a cc row target is pending the active tab is hidden: only the global commands, as with no tab open.
+  const pending = useMenuPending();
+  const tab = pending ? null : activeTab(tabs);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const [stage, setStage] = useState<PickStage | null>(null);

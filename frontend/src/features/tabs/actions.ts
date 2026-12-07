@@ -1,3 +1,4 @@
+import { cancelPendingMenuTarget } from '@/features/links/menu';
 import type { MenuAction } from '@/shell/menus';
 import { dispatchTabs, parentTab, tabKey, tabsStore, type Tab } from '@/state/tabs';
 import { CopyIcon, CopyXIcon, XIcon } from 'lucide-react';
@@ -16,10 +17,10 @@ export function backToParent(t: Tab): void {
 }
 
 export const TAB_ACTIONS: MenuAction<TabMenuCtx>[] = [
-  { id: 'tab.close', icon: XIcon, context: 'tab', label: 'Close', run: ({ index }) => dispatchTabs({ type: 'close', index }) },
+  { id: 'tab.close', icon: XIcon, context: 'tab', label: 'Close', run: ({ index }) => { cancelPendingMenuTarget(); dispatchTabs({ type: 'close', index }); } },
   {
     id: 'tab.closeOthers', icon: CopyXIcon, context: 'tab', label: 'Close others',
-    when: ({ count }) => count > 1, run: ({ index }) => dispatchTabs({ type: 'closeOthers', index }),
+    when: ({ count }) => count > 1, run: ({ index }) => { cancelPendingMenuTarget(); dispatchTabs({ type: 'closeOthers', index }); },
   },
   { id: 'tab.copyName', icon: CopyIcon, context: 'tab', label: 'Copy name', run: ({ tab }) => navigator.clipboard?.writeText(tabLabel(tab)) },
 ];

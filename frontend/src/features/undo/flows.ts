@@ -4,6 +4,7 @@ import { runRefOp } from '@/features/branches/run';
 import { refreshTracking } from '@/state/branchTracking';
 import { refreshRemotes } from '@/state/remotes';
 import { refreshUndo, undoOf } from '@/state/undo';
+import { menuPendingStore } from '@/features/links/menu';
 import { activeTab, tabsStore, type Tab } from '@/state/tabs';
 import { workdirOf } from '@/state/workdir';
 import { runUndo, type UndoConfirm, type UndoDir, type UndoSlot } from './api';
@@ -91,6 +92,11 @@ export async function undoFlow(tab: Tab, dir: UndoDir = 'undo'): Promise<void> {
 
 export const redoFlow = (tab: Tab): Promise<void> => undoFlow(tab, 'redo');
 
-/** Ctrl/⌘+Z and Ctrl/⌘+Shift+Z / Ctrl/⌘+Y on the active tab, for the shell's global keys (useShellKeys). */
-const onActive = (f: (t: Tab) => unknown) => () => { const t = activeTab(tabsStore.get()); if (t) void f(t); };
+/** Ctrl/⌘+Z and Ctrl/⌘+Shift+Z / Ctrl/⌘+Y on the active tab, for the shell's global keys (useShellKeys); none while a
+ * cc row target hides that tab (features/links/menu.ts). */
+const onActive = (f: (t: Tab) => unknown) => () => {
+  if (menuPendingStore.get()) return;
+  const t = activeTab(tabsStore.get());
+  if (t) void f(t);
+};
 export const UNDO_SHELL_KEYS = [[UNDO_KEY, onActive(undoFlow)], [REDO_KEY, onActive(redoFlow)]] as const;

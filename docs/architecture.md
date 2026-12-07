@@ -81,7 +81,7 @@
 | `state/store.ts` | `createStore` + `useStore` (`useSyncExternalStore`) |
 | `state/tabs.ts` | `tabsReducer` (pure), `tabsStore`, `tabKey`, `parentTab`, `refsKey`, `prefsKey`, `isSubChain`, persistence |
 | `state/useRepos.ts`, `useActivity.ts`, `useRepoSummary.ts` | One store per feature; per-checkout state is a map keyed by `tabKey`. `activityStore` holds `{entries, runs}` |
-| `features/links/` | Cross-plugin links: `inbound.ts` (`followLink`: a code-review link), `menu.ts` (`openMenuTarget`: a cc row ⋮ target, checked against fresh listings), `actions.ts` / `codeReview.ts` (links to code-review) |
+| `features/links/` | Cross-plugin links: `inbound.ts` (`followLink`: a code-review link), `menu.ts` (`openMenuTarget`: a cc row ⋮ target, activated at once when its tab is open, else pending in `menuPendingStore` / `useMenuPending` until checked against fresh listings; `cancelPendingMenuTarget` at every user tab action), `actions.ts` / `codeReview.ts` (links to code-review) |
 | `state/settledWrites.ts` | When a watcher may read after a write ([Write op runs](#write-op-runs)): `onSettledWrite(project, match, fn)`, `writeRunning(project)` over `activityStore`'s runs |
 | `state/shownPanel.ts` | Which on-demand panel each tab shows (`showPanel`, `hidePanel`, `useShownPanel`); `pruneClosedTabs` drops a closed tab's keys from a tab-keyed store |
 | `state/diff.ts` | `diffStore` (per tab: source, list, selection, viewed path, file diffs by `fileKey`), `prefsStore` (persisted `code-git:diff-prefs`, read through `parsePrefs`), `contextFor` / `whitespaceFor` (prefs → request), the list/file loaders |
