@@ -56,7 +56,7 @@ A failed listing shows the error with **Retry**.
 - A late check never pulls you off a tab you chose since.
 - The names are checked against a fresh `api/repos` listing (and, for a worktree row, the project's worktree listing) before anything opens; that listing also refreshes the header's System badge and the picker.
 - A project on a remote System (Docker, SSH) opens like a local one.
-- **Refused** with one error toast, the names shown as text, and nothing else changed (open tabs, URL; the active tab too, except an already-open checkout, which was selected at once and stays selected): an unknown project or worktree, no project named, a project the picker disables (System unreachable, unreadable record, git refusal, not a git repo; the toast gives the reason), a failed listing (`CONDUCTOR_UNAVAILABLE` standalone included).
+- **Refused** with one error toast, the names shown as text, and no tab opened or closed. A checkout not open yet: "Opening …" goes and the previous tab shows again, the URL unchanged. An already-open checkout was selected at once and stays selected, its route in the URL (one history entry, as for any tab switch). Refused when: an unknown project or worktree, no project named, a project the picker disables (System unreachable, unreadable record, git refusal, not a git repo; the toast gives the reason), a failed listing (`CONDUCTOR_UNAVAILABLE` standalone included).
 - Reload, Back and Forward never repeat it: the URL holds the active tab's route again before the check runs.
 - Only the latest click counts: an older click still checking opens nothing, and so does one overtaken by Back / Forward.
 - URL contract: [protocol → UI routes](protocol.md#ui-routes).

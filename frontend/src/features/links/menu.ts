@@ -3,7 +3,7 @@ import { clip } from '@/lib/clip';
 import { listRepos, listWorktrees, type Repo, type Worktree } from '@/lib/endpoints';
 import type { MenuTarget } from '@/lib/route';
 import { createStore, useStore } from '@/state/store';
-import { dispatchTabs, tabKey, tabsStore } from '@/state/tabs';
+import { dispatchTabs, tabsStore } from '@/state/tabs';
 import { commitRepos, disabledReason } from '@/state/useRepos';
 
 // Opens the checkout a code-conductor row ⋮ item names (lib/route.ts → consumeMenuTarget). The names are untrusted:
@@ -53,10 +53,12 @@ export function cancelPendingMenuTarget(): void {
   if (menuPendingStore.get()) cancelMenuTarget();
 }
 
-/** Activates the open tab of exactly checkout `c` (never a submodule tab); false when none is open. Adds no tab. */
+/**
+ * Activates the open tab of exactly checkout `c` (never a submodule tab); false when none is open. Adds no tab. Matched
+ * field by field, not by tabKey: the names are unchecked, and a NUL in one would make its key a submodule tab's.
+ */
 function activateOpen(c: MenuPending): boolean {
-  const key = tabKey(c);
-  const index = tabsStore.get().open.findIndex((t) => tabKey(t) === key);
+  const index = tabsStore.get().open.findIndex((t) => !t.sub && t.project === c.project && (t.worktree ?? null) === c.worktree);
   if (index === -1) return false;
   dispatchTabs({ type: 'activateIndex', index });
   return true;

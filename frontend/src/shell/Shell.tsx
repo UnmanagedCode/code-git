@@ -44,7 +44,8 @@ function Slot({ slot, tab, className }: { slot: PanelSlot; tab: Tab | null; clas
 
 /**
  * The page: tabs, the active checkout's header, the panel slots, the picker. Full width: it caps no content. While a cc
- * row target is pending, "Opening …" replaces the active tab's header and slots, so nothing acts on that hidden repo.
+ * row target is pending, "Opening …" replaces the active tab's header and slots, so no user action reaches that hidden
+ * repo (its background reads, such as the graph's focus refresh, still run).
  */
 export function Shell() {
   const tabs = useTabs();

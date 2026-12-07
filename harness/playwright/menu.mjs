@@ -47,12 +47,39 @@ for (const scheme of ['light', 'dark']) {
       const isListing = (u) => new URL(u).pathname.endsWith('/api/repos');
       let holding = false;
       const held = [];
-      await page.route((u) => isListing(u), (route) => (holding ? held.push(route) : route.continue()));
+      let onHeld = () => {};
+      await page.route((u) => isListing(u), (route) => {
+        if (!holding) return route.continue();
+        held.push(route);
+        onHeld();
+      });
       const hold = () => { holding = true; };
+      /** Runs `action` and resolves once a listing it requested is held. */
+      const heldBy = async (action) => {
+        const caught = new Promise((r) => { onHeld = r; });
+        await action();
+        await caught;
+        onHeld = () => {};
+      };
       const unhold = async () => {
         holding = false;
         for (const route of held.splice(0)) await Promise.all([page.waitForResponse((r) => isListing(r.url())), route.continue()]);
       };
+      // The page counts the listings whose body it has read (init script below): once `n` are read, one macrotask later
+      // every continuation awaiting them (openMenuTarget's, then React's sync render) has run.
+      const listingsHandled = async (n) => {
+        await page.waitForFunction((k) => window.__listingsRead >= k, n);
+        await page.evaluate(() => new Promise((r) => setTimeout(r, 0)));
+      };
+      await page.addInitScript(() => {
+        window.__listingsRead = 0;
+        const json = Response.prototype.json;
+        Response.prototype.json = function () {
+          const p = json.call(this);
+          if (new URL(this.url).pathname.endsWith('/api/repos')) p.finally(() => { window.__listingsRead++; }).catch(() => {});
+          return p;
+        };
+      });
 
       // 1. A project row on load: app's main checkout, the cc keys replaced by its route
       await page.goto(`${world.url}/?ccProject=app`);
@@ -73,11 +100,11 @@ for (const scheme of ['light', 'dark']) {
 
       // 2b. The listing held: an open checkout is selected at once; one not open shows "Opening …"; a tab click cancels it
       hold();
-      await navigate('?ccProject=app');
+      await heldBy(() => navigate('?ccProject=app'));
       await heading('app').waitFor();
       check(await selectedTab() === 'app' && held.length === 1, 'an open checkout is selected while its listing is still held');
       await shot('instant');
-      await navigate('?ccProject=box');
+      await heldBy(() => navigate('?ccProject=box'));
       await opening('box').waitFor();
       check(await summary.count() === 0, '"Opening box…" replaces the repo header while box\'s listing is held');
       await shot('opening');
@@ -85,9 +112,9 @@ for (const scheme of ['light', 'dark']) {
       await heading('app').waitFor();
       check(await opening('box').count() === 0, 'a tab click cancels the pending target');
       await shot('cancelled');
+      const read = await page.evaluate(() => window.__listingsRead);
       await unhold();
-      // Nothing to wait for: the released listings must change nothing, so give their handlers a moment to run.
-      await page.waitForTimeout(300);
+      await listingsHandled(read + 2);
       check(await tabs.count() === 2 && await selectedTab() === 'app', 'the released listings add no tab and keep app selected');
 
       // 3. A project on a remote System, on a cold load with the listing held: "Opening box…" until it answers, then box

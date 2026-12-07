@@ -462,18 +462,93 @@ test('menu: after an instant switch, a tab the user picks stays active when the 
   expect(keys()).toEqual([tabKey(KEPT), tabKey(APP_MAIN)]);
 });
 
-// Invariant: an activated target is still checked: a refusal toasts its reason, and the activated tab stays active.
+const UNREACHABLE_APP = [repo({ project: 'kept' }), repo({ project: 'app', systemUnreachable: 'cc-app is unreachable' })];
+
+// Invariant: an activated target is still checked: a refusal toasts its reason, and the activated tab stays active, its
+// route in the URL with the one history entry the activation pushed.
 test('menu: an open checkout the listing refuses stays active, and the refusal toasts its reason', async () => {
   persist([KEPT, APP_MAIN]);
-  menuWorld({ 'GET api/repos': { repos: [repo({ project: 'kept' }), repo({ project: 'app', systemUnreachable: 'cc-app is unreachable' })] } });
+  menuWorld({ 'GET api/repos': { repos: UNREACHABLE_APP } });
   at('?project=kept');
   renderApp();
   await screen.findByRole('heading', { name: 'kept' });
+  const length = history.length;
   navigate('?ccProject=app');
   expect(activeKey()).toBe(tabKey(APP_MAIN));
   await waitFor(() => expect(toastText()).toContain('cc-app is unreachable'));
   expect(activeKey()).toBe(tabKey(APP_MAIN));
   expect(keys()).toEqual([tabKey(KEPT), tabKey(APP_MAIN)]);
+  expect(location.search).toBe('?project=app');
+  expect(history.length).toBe(length + 1);
+});
+
+// Invariant: a user tab action after an instant activation does not drop that target's check (nothing is pending to
+// cancel): a refusal answering afterwards still toasts, and the tab the user chose stays active.
+test('menu: a tab click after an instant switch keeps its check, whose late refusal still toasts', async () => {
+  const { gates } = await mountedGated([KEPT, APP_MAIN]);
+  navigate('?ccProject=app');
+  expect(activeKey()).toBe(tabKey(APP_MAIN));
+  fireEvent.click(screen.getByRole('tab', { name: 'kept' }));
+  await waitFor(() => expect(gates.length).toBe(1));
+  await act(async () => gates[0](UNREACHABLE_APP));
+  await waitFor(() => expect(toastText()).toContain('cc-app is unreachable'));
+  expect(activeKey()).toBe(tabKey(KEPT));
+  expect(keys()).toEqual([tabKey(KEPT), tabKey(APP_MAIN)]);
+});
+
+// Invariant: a pending target that is refused clears "Opening …", and the previous active tab shows again, unchanged.
+test('menu: a pending target refused by the listing clears "Opening …" and shows the previous tab again', async () => {
+  const { gates } = await mountedGated([KEPT]);
+  navigate('?ccProject=ghost');
+  expect(opening()).toBe('Opening ghost…');
+  await waitFor(() => expect(gates.length).toBe(1));
+  await act(async () => gates[0](LISTING));
+  await waitFor(() => expect(toastText()).toContain('ghost'));
+  expect(opening()).toBeNull();
+  expect(await screen.findByRole('heading', { name: 'kept' })).toBeTruthy();
+  expect(keys()).toEqual([tabKey(KEPT)]);
+  expect(location.search).toBe('?project=kept');
+});
+
+// Invariant: a crafted name never activates a submodule tab: a NUL in ccWorktree, which would give the name the same
+// tabKey as an open submodule tab, leaves that tab alone; the target is pending, then refused as unlisted.
+test('menu: a ccWorktree holding a NUL never activates the submodule tab whose tabKey it imitates', async () => {
+  const SUB: Tab = { project: 'app', worktree: null, sub: ['libs/a'] };
+  const { gates } = await mountedGated([KEPT, SUB]);
+  navigate('?ccProject=app&ccWorktree=%00libs%2Fa');
+  expect(activeKey()).toBe(tabKey(KEPT));
+  expect(opening()).not.toBeNull();
+  await waitFor(() => expect(gates.length).toBe(1));
+  await act(async () => gates[0](LISTING));
+  await waitFor(() => expect(toastText()).toContain('has no worktree'));
+  expect(activeKey()).toBe(tabKey(KEPT));
+  expect(keys()).toEqual([tabKey(KEPT), tabKey(SUB)]);
+  expect(opening()).toBeNull();
+});
+
+// Invariant: latest wins at the worktree-listing stage too: a target superseded (Back, a user's tab click, a newer cc
+// target) while its worktree listing is held opens nothing and toasts nothing when that listing answers.
+test.each<[string, () => void, Tab]>([
+  ['a Back popstate', () => navigate('?project=kept'), KEPT],
+  ['a tab click', () => { fireEvent.click(screen.getByRole('tab', { name: 'kept' })); }, KEPT],
+  ['a newer cc target', () => navigate('?ccProject=box'), { project: 'box', worktree: null }],
+])('menu: %s while the worktree listing is held drops the worktree target', async (_n, supersede, shown) => {
+  persist([KEPT]);
+  const held: Array<() => void> = [];
+  const f = menuWorld({ 'GET api/repos/app/worktrees': () => new Promise((r) => { held.push(() => r({ worktrees: [wt('feat')] })); }) });
+  at('?project=kept');
+  renderApp();
+  await screen.findByRole('heading', { name: 'kept' });
+  navigate('?ccProject=app&ccWorktree=feat');
+  await waitFor(() => expect(f.count('GET api/repos/app/worktrees')).toBe(1));
+  expect(opening()).toBe('Opening app/feat…');
+  supersede();
+  await waitFor(() => expect(activeKey()).toBe(tabKey(shown)));
+  expect(opening()).toBeNull();
+  await act(async () => held.forEach((h) => h()));
+  expect(keys()).not.toContain(tabKey(APP_FEAT));
+  expect(activeKey()).toBe(tabKey(shown));
+  expect(toastText()).toBe('');
 });
 
 // Invariant: on a cold load to a checkout that is not open, "Opening <label>…" shows in place of the restored active tab,
@@ -517,6 +592,11 @@ const BEFORE = LISTING.filter((r) => r.project !== 'plain');
 test.each<[string, () => Promise<void> | void, string]>([
   ['clicking the still-highlighted tab', () => { fireEvent.click(screen.getByRole('tab', { name: 'kept' })); }, 'kept'],
   ['closing a tab with ×', () => { fireEvent.click(screen.getByRole('button', { name: 'Close kept' })); }, 'app'],
+  ['the tab menu\'s Close', async () => {
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Actions for kept' }));
+    await user.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Close' }));
+  }, 'app'],
   ['Ctrl+1 on the already-active tab', () => { act(() => { fireEvent.keyDown(window, { key: '1', ctrlKey: true }); }); }, 'kept'],
   ['a pick in the picker', async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open repository' }));
