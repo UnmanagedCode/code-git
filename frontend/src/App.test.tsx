@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
 import { toast } from 'sonner';
 import { afterEach, expect, test } from 'vitest';
@@ -7,9 +8,12 @@ import { fileHistoryStore } from '@/features/history/state';
 import { cancelLink } from '@/features/links/inbound';
 import { cancelMenuTarget } from '@/features/links/menu';
 import type { Repo, Worktree } from '@/lib/endpoints';
+import { COMMANDS, titleOf } from '@/shell/commands';
+import { closeOverlay } from '@/shell/overlays';
 import { Toasts } from '@/shell/Toasts';
 import { getSelection } from '@/state/graphSelection';
 import { dispatchTabs, tabKey, tabsStore, type Tab } from '@/state/tabs';
+import { undoStore } from '@/state/undo';
 import { reposStore } from '@/state/useRepos';
 import { json, repo, summary } from '@/test/fixtures';
 import { linearWorld, stubGraph } from '@/test/graphBackend';
@@ -167,6 +171,15 @@ const activeKey = () => tabKey(tabsStore.get().open[tabsStore.get().active]);
 const toastText = () => [...document.querySelectorAll('[data-sonner-toast]')].map((t) => t.textContent).join('|');
 const KEPT: Tab = { project: 'kept', worktree: null };
 const APP_FEAT: Tab = { project: 'app', worktree: 'feat' };
+const APP_MAIN: Tab = { project: 'app', worktree: null };
+/** The pending target's "Opening …" status text, or null when none shows. */
+const opening = (): string | null => {
+  const el = screen.queryByText(/^Opening /);
+  return el?.closest('[role="status"]') ? el.textContent : null;
+};
+/** Requests made for `project`'s repo (an op's target). */
+const opsFor = (f: ReturnType<typeof stubFetch>, project: string) =>
+  f.calls.filter((c) => (c.body as { target?: { project?: string } } | undefined)?.target?.project === project);
 
 // Invariant: the cc keys are replaced in place by the active tab's route before the listing answers; the tab opens beside
 // the persisted ones once it does, after one worktree listing, with one history entry for the tab.
@@ -349,7 +362,9 @@ test('menu: a Back popstate while a menu listing is pending drops the menu targe
   await screen.findByRole('heading', { name: 'kept' });
   await waitFor(() => expect(reposStore.get().repos).not.toBeNull());
   navigate('?ccProject=box');
+  expect(opening()).toBe('Opening box…');
   navigate('?project=app');
+  expect(opening()).toBeNull();
   expect(activeKey()).toBe(tabKey({ project: 'app', worktree: null }));
   await waitFor(() => expect(gates.length).toBe(1));
   await act(async () => gates[0](LISTING));
@@ -402,4 +417,248 @@ test('menu: under StrictMode a cc target survives the double mount and opens its
   expect(await screen.findByRole('heading', { name: 'app/feat' })).toBeTruthy();
   expect(keys()).toEqual([tabKey(APP_FEAT)]);
   expect(location.search).toBe('?project=app&worktree=feat');
+});
+
+// ---- switching at once, or "Opening …" until the check ends (features/links/menu.ts → menuPendingStore) ----
+
+/** Renders at `?project=kept` over `open` (kept first, active), then arms the gate: only later listings are held. */
+async function mountedGated(open: Tab[], initial: Repo[] = LISTING, over: Routes = {}) {
+  persist(open);
+  const g = gatedListings(initial);
+  const f = menuWorld({ 'GET api/repos': g.respond, ...over });
+  at('?project=kept');
+  renderApp();
+  await screen.findByRole('heading', { name: 'kept' });
+  await waitFor(() => expect(reposStore.get().repos).not.toBeNull());
+  g.arm();
+  return { ...g, f };
+}
+
+// Invariant: a target whose exact checkout tab is open is activated before its listing answers, with no "Opening …";
+// the listing's answer adds no tab.
+test('menu: an open checkout is activated at once, before the listing answers, and the answer adds nothing', async () => {
+  const { gates } = await mountedGated([KEPT, APP_MAIN]);
+  navigate('?ccProject=app');
+  expect(activeKey()).toBe(tabKey(APP_MAIN));
+  expect(screen.getByRole('heading', { name: 'app' })).toBeTruthy();
+  expect(opening()).toBeNull();
+  await waitFor(() => expect(gates.length).toBe(1));
+  await act(async () => gates.forEach((g) => g(LISTING)));
+  expect(keys()).toEqual([tabKey(KEPT), tabKey(APP_MAIN)]);
+  expect(activeKey()).toBe(tabKey(APP_MAIN));
+  expect(toastText()).toBe('');
+});
+
+// Invariant: a late listing for an activated target never pulls the user off a tab chosen since.
+test('menu: after an instant switch, a tab the user picks stays active when the listing answers', async () => {
+  const { gates } = await mountedGated([KEPT, APP_MAIN]);
+  navigate('?ccProject=app');
+  expect(activeKey()).toBe(tabKey(APP_MAIN));
+  fireEvent.click(screen.getByRole('tab', { name: 'kept' }));
+  expect(activeKey()).toBe(tabKey(KEPT));
+  await waitFor(() => expect(gates.length).toBe(1));
+  await act(async () => gates.forEach((g) => g(LISTING)));
+  expect(activeKey()).toBe(tabKey(KEPT));
+  expect(keys()).toEqual([tabKey(KEPT), tabKey(APP_MAIN)]);
+});
+
+// Invariant: an activated target is still checked: a refusal toasts its reason, and the activated tab stays active.
+test('menu: an open checkout the listing refuses stays active, and the refusal toasts its reason', async () => {
+  persist([KEPT, APP_MAIN]);
+  menuWorld({ 'GET api/repos': { repos: [repo({ project: 'kept' }), repo({ project: 'app', systemUnreachable: 'cc-app is unreachable' })] } });
+  at('?project=kept');
+  renderApp();
+  await screen.findByRole('heading', { name: 'kept' });
+  navigate('?ccProject=app');
+  expect(activeKey()).toBe(tabKey(APP_MAIN));
+  await waitFor(() => expect(toastText()).toContain('cc-app is unreachable'));
+  expect(activeKey()).toBe(tabKey(APP_MAIN));
+  expect(keys()).toEqual([tabKey(KEPT), tabKey(APP_MAIN)]);
+});
+
+// Invariant: on a cold load to a checkout that is not open, "Opening <label>…" shows in place of the restored active tab,
+// which never mounts (no request targets it); the target's tab replaces the status once the listing confirms it.
+test('menu: a cold load to a checkout not open shows "Opening …" in place of the restored tab, which never mounts', async () => {
+  persist([KEPT]);
+  const { gates, respond, arm } = gatedListings(LISTING);
+  arm();
+  const f = menuWorld({ 'GET api/repos': respond });
+  at('?ccProject=app&ccWorktree=feat');
+  renderApp();
+  expect(opening()).toBe('Opening app/feat…');
+  expect(screen.queryByRole('heading', { name: 'kept' })).toBeNull();
+  expect(screen.getByRole('tab', { name: 'kept' })).toBeTruthy();
+  await waitFor(() => expect(gates.length).toBe(f.count('GET api/repos')));
+  expect(f.count('POST api/ops/repo.summary')).toBe(0);
+  await act(async () => gates.forEach((g) => g(LISTING)));
+  expect(await screen.findByRole('heading', { name: 'app/feat' })).toBeTruthy();
+  expect(opening()).toBeNull();
+  expect(opsFor(f, 'kept')).toEqual([]);
+});
+
+// Invariant: on an open page, a navigate to a checkout that is not open replaces the active tab's view with
+// "Opening <label>…" until the listing confirms it, then shows the target's tab.
+test('menu: a navigate to a checkout not open shows "Opening …" in place of the active tab until its tab opens', async () => {
+  const { gates } = await mountedGated([KEPT]);
+  navigate('?ccProject=app&ccWorktree=feat');
+  expect(opening()).toBe('Opening app/feat…');
+  expect(screen.queryByRole('heading', { name: 'kept' })).toBeNull();
+  await waitFor(() => expect(gates.length).toBe(1));
+  await act(async () => gates[0](LISTING));
+  expect(await screen.findByRole('heading', { name: 'app/feat' })).toBeTruthy();
+  expect(opening()).toBeNull();
+  expect(keys()).toEqual([tabKey(KEPT), tabKey(APP_FEAT)]);
+});
+
+// Invariant: every user tab action cancels a pending target at once (the chosen tab shows, even the one already
+// highlighted or a key that changes no store); the cancelled target's listing opens nothing, toasts nothing and is not
+// stored.
+const BEFORE = LISTING.filter((r) => r.project !== 'plain');
+test.each<[string, () => Promise<void> | void, string]>([
+  ['clicking the still-highlighted tab', () => { fireEvent.click(screen.getByRole('tab', { name: 'kept' })); }, 'kept'],
+  ['closing a tab with ×', () => { fireEvent.click(screen.getByRole('button', { name: 'Close kept' })); }, 'app'],
+  ['Ctrl+1 on the already-active tab', () => { act(() => { fireEvent.keyDown(window, { key: '1', ctrlKey: true }); }); }, 'kept'],
+  ['a pick in the picker', async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Open repository' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Open a repository' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'box' }));
+  }, 'box'],
+  ['the tab menu\'s Close others', async () => {
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Actions for app' }));
+    await user.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Close others' }));
+  }, 'app'],
+])('menu: %s cancels a pending target', async (_n, action, shown) => {
+  const { gates } = await mountedGated([KEPT, APP_MAIN], BEFORE);
+  navigate('?ccProject=app&ccWorktree=feat');
+  expect(opening()).toBe('Opening app/feat…');
+  await action();
+  expect(opening()).toBeNull();
+  expect(await screen.findByRole('heading', { name: shown })).toBeTruthy();
+  expect(activeKey()).toBe(tabKey({ project: shown, worktree: null }));
+  await waitFor(() => expect(gates.length).toBe(1));
+  await act(async () => gates.forEach((g) => g(LISTING)));
+  expect(keys()).not.toContain(tabKey(APP_FEAT));
+  expect(activeKey()).toBe(tabKey({ project: shown, worktree: null }));
+  expect(reposStore.get().repos!.map((r) => r.project)).toEqual(BEFORE.map((r) => r.project));
+  expect(toastText()).toBe('');
+});
+
+// Invariant: a cancel during a cold load's check drops that target for good, and a later navigate to the same target
+// still opens it.
+test('menu: a tab click during a cold load\'s check cancels the target; a later navigate to it still opens it', async () => {
+  persist([KEPT]);
+  const { gates, respond, arm } = gatedListings(LISTING);
+  arm();
+  const f = menuWorld({ 'GET api/repos': respond });
+  at('?ccProject=app&ccWorktree=feat');
+  renderApp();
+  expect(opening()).toBe('Opening app/feat…');
+  fireEvent.click(screen.getByRole('tab', { name: 'kept' }));
+  expect(opening()).toBeNull();
+  expect(await screen.findByRole('heading', { name: 'kept' })).toBeTruthy();
+  await waitFor(() => expect(gates.length).toBe(f.count('GET api/repos')));
+  const mounted = gates.length;
+  await act(async () => gates.forEach((g) => g(LISTING)));
+  expect(keys()).toEqual([tabKey(KEPT)]);
+  expect(toastText()).toBe('');
+  navigate('?ccProject=app&ccWorktree=feat');
+  expect(opening()).toBe('Opening app/feat…');
+  await waitFor(() => expect(gates.length).toBe(mounted + 1));
+  await act(async () => gates[mounted](LISTING));
+  expect(await screen.findByRole('heading', { name: 'app/feat' })).toBeTruthy();
+  expect(keys()).toEqual([tabKey(KEPT), tabKey(APP_FEAT)]);
+});
+
+// Invariant: two navigates to the same not-open target open its tab once: the newer check opens it, the older one,
+// answering last, stores and opens nothing.
+test('menu: two navigates to the same checkout not open open its tab once', async () => {
+  const { gates, f } = await mountedGated([KEPT], [repo({ project: 'kept' })]);
+  const length = history.length;
+  navigate('?ccProject=app&ccWorktree=feat');
+  navigate('?ccProject=app&ccWorktree=feat');
+  expect(opening()).toBe('Opening app/feat…');
+  await waitFor(() => expect(gates.length).toBe(2));
+  await act(async () => gates[1](LISTING));
+  expect(await screen.findByRole('heading', { name: 'app/feat' })).toBeTruthy();
+  await act(async () => gates[0]([repo({ project: 'kept' })]));
+  expect(keys()).toEqual([tabKey(KEPT), tabKey(APP_FEAT)]);
+  expect(history.length).toBe(length + 1);
+  expect(f.count('GET api/repos/app/worktrees')).toBe(1);
+  expect(reposStore.get().repos!.map((r) => r.project)).toEqual(LISTING.map((r) => r.project));
+  expect(opening()).toBeNull();
+});
+
+// Invariant: a newer target whose tab is open supersedes a pending one: it is activated at once, the status goes, and
+// the older target opens nothing.
+test('menu: a navigate to an open checkout while another target is pending activates it at once and drops the other', async () => {
+  const { gates } = await mountedGated([KEPT, APP_MAIN]);
+  navigate('?ccProject=box');
+  expect(opening()).toBe('Opening box…');
+  navigate('?ccProject=app');
+  expect(opening()).toBeNull();
+  expect(activeKey()).toBe(tabKey(APP_MAIN));
+  await waitFor(() => expect(gates.length).toBe(2));
+  await act(async () => gates.forEach((g) => g(LISTING)));
+  expect(keys()).toEqual([tabKey(KEPT), tabKey(APP_MAIN)]);
+  expect(activeKey()).toBe(tabKey(APP_MAIN));
+  expect(toastText()).toBe('');
+});
+
+// Invariant: the pending label is text, never parsed as markup.
+test('menu: a pending name holding markup is shown as text', async () => {
+  const name = '<img src=x onerror=alert(1)>';
+  const { gates, respond, arm } = gatedListings(LISTING);
+  arm();
+  menuWorld({ 'GET api/repos': respond });
+  at(`?ccProject=${encodeURIComponent(name)}`);
+  renderApp();
+  expect(opening()).toBe(`Opening ${name}…`);
+  expect(document.querySelector('img')).toBeNull();
+  await act(async () => gates.forEach((g) => g(LISTING)));
+});
+
+// Invariant: while a target is pending, the hidden tab is inert: Ctrl/⌘+Z sends no undo and the palette offers only
+// the global commands, as with no tab open; both act on the tab again once the user cancels.
+test('menu: while a target is pending, the undo keys and the palette do not act on the hidden tab', async () => {
+  const slot = { id: 7, op: 'commit.create', label: 'Commit “x”', confirm: null };
+  const { f } = await mountedGated([KEPT], LISTING, {
+    'POST api/ops/undo.state': { ok: true, result: { undo: slot, redo: null } },
+    'POST api/ops/undo.undo': { ok: true, result: { entry: slot, warnings: [] } },
+  });
+  act(() => undoStore.set(new Map([[tabKey(KEPT), { data: { undo: slot, redo: null }, error: null }]])));
+  navigate('?ccProject=app&ccWorktree=feat');
+  expect(opening()).toBe('Opening app/feat…');
+  act(() => { fireEvent.keyDown(window, { key: 'z', ctrlKey: true }); });
+  act(() => { fireEvent.keyDown(window, { key: 'p', ctrlKey: true }); });
+  const listbox = await screen.findByRole('listbox', { name: 'Commands' });
+  const labels = within(listbox).getAllByRole('option').map((o) => o.querySelector('span')!.textContent);
+  expect(labels).toEqual(COMMANDS.filter((c) => c.global).map((c) => titleOf(c, null)));
+  act(() => closeOverlay());
+  expect(f.count('POST api/ops/undo.undo')).toBe(0);
+  fireEvent.click(screen.getByRole('tab', { name: 'kept' }));
+  expect(opening()).toBeNull();
+  act(() => undoStore.set(new Map([[tabKey(KEPT), { data: { undo: slot, redo: null }, error: null }]])));
+  act(() => { fireEvent.keyDown(window, { key: 'z', ctrlKey: true }); });
+  await waitFor(() => expect(f.count('POST api/ops/undo.undo')).toBe(1));
+});
+
+// Invariant: under StrictMode's double mount, a cold-load target stays pending (the second mount neither cancels it nor
+// shows the restored tab) and opens its tab once.
+test('menu: under StrictMode a pending cold-load target keeps "Opening …" through the double mount and opens once', async () => {
+  persist([KEPT]);
+  const { gates, respond, arm } = gatedListings(LISTING);
+  arm();
+  const f = menuWorld({ 'GET api/repos': respond });
+  at('?ccProject=app&ccWorktree=feat');
+  render(<StrictMode><App /><Toasts /></StrictMode>);
+  expect(opening()).toBe('Opening app/feat…');
+  expect(screen.queryByRole('heading', { name: 'kept' })).toBeNull();
+  await waitFor(() => expect(gates.length).toBe(f.count('GET api/repos')));
+  expect(opening()).toBe('Opening app/feat…');
+  await act(async () => gates.forEach((g) => g(LISTING)));
+  expect(await screen.findByRole('heading', { name: 'app/feat' })).toBeTruthy();
+  expect(keys()).toEqual([tabKey(KEPT), tabKey(APP_FEAT)]);
+  expect(f.count('GET api/repos/app/worktrees')).toBe(1);
+  expect(opening()).toBeNull();
 });

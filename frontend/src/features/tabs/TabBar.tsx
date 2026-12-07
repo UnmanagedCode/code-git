@@ -3,6 +3,7 @@ import { EllipsisVerticalIcon, PlusIcon, XIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
+import { cancelPendingMenuTarget } from '@/features/links/menu';
 import { ActionMenuItems } from '@/shell/ActionMenu';
 import { dispatchTabs, tabKey, useTabs, type Tab } from '@/state/tabs';
 import { tabLabel, type TabMenuCtx } from './actions';
@@ -24,7 +25,7 @@ function TabItem({ tab, index, count, active }: { tab: Tab; index: number; count
         aria-selected={active}
         className="max-w-56 truncate py-1.5 pl-3 pr-1 outline-none focus-visible:ring-2 focus-visible:ring-ring"
         title={label}
-        onClick={() => dispatchTabs({ type: 'activateIndex', index })}
+        onClick={() => { cancelPendingMenuTarget(); dispatchTabs({ type: 'activateIndex', index }); }}
         onContextMenu={(e) => { e.preventDefault(); setMenuOpen(true); }}
       >
         {label}
@@ -39,7 +40,7 @@ function TabItem({ tab, index, count, active }: { tab: Tab; index: number; count
           <ActionMenuItems context="tab" ctx={ctx} />
         </DropdownMenuContent>
       </DropdownMenu>
-      <Button variant="ghost" size="icon-sm" className="size-6" aria-label={`Close ${label}`} onClick={() => dispatchTabs({ type: 'close', index })}>
+      <Button variant="ghost" size="icon-sm" className="size-6" aria-label={`Close ${label}`} onClick={() => { cancelPendingMenuTarget(); dispatchTabs({ type: 'close', index }); }}>
         <XIcon className="size-3.5" />
       </Button>
     </div>

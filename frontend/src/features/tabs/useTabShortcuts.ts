@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { cancelPendingMenuTarget } from '@/features/links/menu';
 import { matchCombo, type Combo } from '@/shell/shortcuts';
 import { dispatchTabs, tabsStore } from '@/state/tabs';
 import { TAB_ACTIVATE, TAB_LAST } from './keys';
@@ -12,6 +13,7 @@ export function useTabShortcuts(): void {
       if (!nth && !last) return;
       const count = tabsStore.get().open.length;
       e.preventDefault();
+      cancelPendingMenuTarget();
       dispatchTabs({ type: 'activateIndex', index: last ? count - 1 : (TAB_ACTIVATE.combos as readonly Combo[]).indexOf(nth!) });
     };
     window.addEventListener('keydown', onKey);

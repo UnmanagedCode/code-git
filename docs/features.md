@@ -50,9 +50,13 @@ A failed listing shows the error with **Retry**.
 - cc's sidebar adds **Open repository** to every project row's ⋮ and **Open worktree** to every worktree row's ⋮, grouped under "Code Git" (manifest `menuItems` in `conductor.plugin.json`).
 - It opens that checkout's tab (the main checkout for a project row), or activates it when already open — never a duplicate. From a submodule tab of the same checkout, the checkout's own tab opens (or activates) beside it; the submodule tab stays.
 - An already-open page retargets in place: no reload, no remount.
+- **An open checkout is selected at once** (its exact tab, never a submodule tab); the fresh check still runs behind it, and a refusal still toasts (below).
+- **A checkout not open yet** shows **Opening ‹label›…** (a spinner, `project` or `project/worktree`) in place of the previous repo's header and panels until the check ends; the tab bar stays. Meanwhile the previous repo's keys (Ctrl/⌘+Z, Ctrl/⌘+Shift+Z / Ctrl/⌘+Y) do nothing and the palette offers only the global commands.
+- **Cancelled** by the user's own tab actions: clicking a tab (the highlighted one too), Ctrl/⌘+1…9, ×, the tab menu's **Close** / **Close others**, or a pick in the picker. The cancelled click then opens nothing and toasts nothing. Back / Forward supersede it (below).
+- A late check never pulls you off a tab you chose since.
 - The names are checked against a fresh `api/repos` listing (and, for a worktree row, the project's worktree listing) before anything opens; that listing also refreshes the header's System badge and the picker.
 - A project on a remote System (Docker, SSH) opens like a local one.
-- **Refused** with one error toast, the names shown as text, and nothing else changed (open tabs, active tab, URL): an unknown project or worktree, no project named, a project the picker disables (System unreachable, unreadable record, git refusal, not a git repo; the toast gives the reason), a failed listing (`CONDUCTOR_UNAVAILABLE` standalone included).
+- **Refused** with one error toast, the names shown as text, and nothing else changed (open tabs, URL; the active tab too, except an already-open checkout, which was selected at once and stays selected): an unknown project or worktree, no project named, a project the picker disables (System unreachable, unreadable record, git refusal, not a git repo; the toast gives the reason), a failed listing (`CONDUCTOR_UNAVAILABLE` standalone included).
 - Reload, Back and Forward never repeat it: the URL holds the active tab's route again before the check runs.
 - Only the latest click counts: an older click still checking opens nothing, and so does one overtaken by Back / Forward.
 - URL contract: [protocol → UI routes](protocol.md#ui-routes).

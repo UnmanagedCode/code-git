@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { FolderGit2Icon } from 'lucide-react';
+import { FolderGit2Icon, LoaderCircleIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { RefDialogHost } from '@/features/branches/RefDialogHost';
+import { cancelPendingMenuTarget, useMenuPending } from '@/features/links/menu';
 import { FlowHost } from '@/features/flow/FlowHost';
 import { LfsHost } from '@/features/lfs/LfsHost';
 import { RemotesHost } from '@/features/remotes/RemotesHost';
@@ -10,6 +11,7 @@ import { StashDialogHost } from '@/features/stash/StashDialogHost';
 import { SequenceDialogHost } from '@/features/sequence/SequenceDialogHost';
 import { SubmoduleDialogHost } from '@/features/submodules/SubmoduleDialogHost';
 import { RepoHeader } from '@/features/repo/RepoHeader';
+import { tabLabel } from '@/features/tabs/actions';
 import { TabBar } from '@/features/tabs/TabBar';
 import { useTabShortcuts } from '@/features/tabs/useTabShortcuts';
 import { UNDO_SHELL_KEYS } from '@/features/undo/flows';
@@ -40,10 +42,14 @@ function Slot({ slot, tab, className }: { slot: PanelSlot; tab: Tab | null; clas
   );
 }
 
-/** The page: tabs, the active checkout's header, the panel slots, the picker. Full width: it caps no content. */
+/**
+ * The page: tabs, the active checkout's header, the panel slots, the picker. Full width: it caps no content. While a cc
+ * row target is pending, "Opening …" replaces the active tab's header and slots, so nothing acts on that hidden repo.
+ */
 export function Shell() {
   const tabs = useTabs();
-  const tab = activeTab(tabs);
+  const pending = useMenuPending();
+  const shown = pending ? null : activeTab(tabs);
   const [pickerOpen, setPickerOpen] = useState(false);
   // A state ref: the layout hook re-observes when <main> mounts with the first tab.
   const [main, setMain] = useState<HTMLElement | null>(null);
@@ -53,15 +59,20 @@ export function Shell() {
   return (
     <div className="flex h-full flex-col">
       <TabBar onAdd={() => setPickerOpen(true)} />
-      {tab ? (
+      {pending ? (
+        <main role="status" className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
+          <LoaderCircleIcon className="size-4 animate-spin" aria-hidden />
+          <span>Opening {tabLabel(pending)}…</span>
+        </main>
+      ) : shown ? (
         <>
-          <RepoHeader key={tabKey(tab)} tab={tab} />
+          <RepoHeader key={tabKey(shown)} tab={shown} />
           <main ref={setMain} className="flex min-h-0 flex-1">
-            <Slot slot="left" tab={tab} className="hidden w-(--pane-left) shrink-0 overflow-y-auto border-r lg:block" />
+            <Slot slot="left" tab={shown} className="hidden w-(--pane-left) shrink-0 overflow-y-auto border-r lg:block" />
             <PaneHandle side="left" main={main} layout={panes} />
-            <Slot slot="center" tab={tab} className="min-w-0 flex-1 overflow-auto" />
+            <Slot slot="center" tab={shown} className="min-w-0 flex-1 overflow-auto" />
             <PaneHandle side="right" main={main} layout={panes} />
-            <Slot slot="right" tab={tab} className="hidden w-(--pane-right) shrink-0 overflow-y-auto border-l lg:block" />
+            <Slot slot="right" tab={shown} className="hidden w-(--pane-right) shrink-0 overflow-y-auto border-l lg:block" />
           </main>
         </>
       ) : (
@@ -71,8 +82,8 @@ export function Shell() {
           <Button onClick={() => setPickerOpen(true)}>Open a repository</Button>
         </main>
       )}
-      <Slot slot="bottom" tab={tab} />
-      <RepoPicker open={pickerOpen} onOpenChange={setPickerOpen} onOpen={(t) => dispatchTabs({ type: 'open', tab: t })} />
+      <Slot slot="bottom" tab={shown} />
+      <RepoPicker open={pickerOpen} onOpenChange={setPickerOpen} onOpen={(t) => { cancelPendingMenuTarget(); dispatchTabs({ type: 'open', tab: t }); }} />
       <RefDialogHost />
       <StashDialogHost />
       <RemotesHost />

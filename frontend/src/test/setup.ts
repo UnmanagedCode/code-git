@@ -40,6 +40,7 @@ import { resetSubmoduleDialog } from '@/state/submoduleDialog';
 import { resetFlow } from '@/features/flow/state';
 import { resetFlowDialog } from '@/state/flowDialog';
 import { resetLfsDialog } from '@/state/lfsDialog';
+import { resetMenuPending } from '@/features/links/menu';
 import { installFakeEventSource } from './fakeEventSource';
 
 beforeEach(() => installFakeEventSource());
@@ -93,6 +94,7 @@ afterEach(() => {
   resetFlow();
   resetFlowDialog();
   resetLfsDialog();
+  resetMenuPending();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   localStorage.clear();
