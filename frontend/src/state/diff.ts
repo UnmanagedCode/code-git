@@ -23,6 +23,11 @@ export interface DiffTabState {
   notice: string | null;
   /** Bumped by every list load, so an answer for an older one is dropped. */
   generation: number;
+  /**
+   * Unique to this startDiff, never reused (generation restarts once a diff is closed), so a result started on a
+   * diff that was since closed or replaced is told apart from the new one.
+   */
+  instance: number;
 }
 
 /** How much of the file a diff shows: its hunks at the chosen context, or the whole file. Decides the request. */
@@ -101,6 +106,8 @@ export const contextFor = (p: DiffPrefs): number | 'full' => (p.view === 'diff' 
 export const whitespaceFor = (p: DiffPrefs): Whitespace => (p.ignoreWhitespace ? 'all' : 'none');
 export const fileKey = (path: string, context: number | 'full', ws: Whitespace): string => `${path}\0${context}\0${ws}`;
 
+let instances = 0;
+
 /** A fresh diff for `tab`: `preloaded` is a list already fetched for `source` (the palette's Show commit… validates first). */
 export function startDiff(tab: Tab, source: DiffSource, opts: { path?: string; preloaded?: DiffFilesResult } = {}): void {
   const prev = diffStore.get().get(tabKey(tab));
@@ -108,7 +115,7 @@ export function startDiff(tab: Tab, source: DiffSource, opts: { path?: string; p
   const state: DiffTabState = {
     source,
     list: { loading: !opts.preloaded, error: null, result: opts.preloaded ?? null, whitespace: ws },
-    selected: [], viewed: null, forced: [], notice: null, files: new Map(), generation: (prev?.generation ?? 0) + 1,
+    selected: [], viewed: null, forced: [], notice: null, files: new Map(), generation: (prev?.generation ?? 0) + 1, instance: ++instances,
   };
   diffStore.set((m) => new Map(m).set(tabKey(tab), opts.preloaded ? withFirstViewed(state, opts.path) : { ...state, viewed: opts.path ?? null }));
   if (!opts.preloaded) void loadList(tab, opts.path);

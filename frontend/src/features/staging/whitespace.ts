@@ -19,7 +19,10 @@ export async function mapIfIgnored(t: Target, action: MapAction, fd: FileDiff, c
 
 const mark = (l: MappedLine) => (l.kind === 'del' ? '-' : '+');
 
-/** Every character `-w` ignores inside a line (git's whitespace set but `\n`, which ends the line), as a visible glyph. */
+/**
+ * Whitespace characters on a hidden line, as visible glyphs: space, tab and CR (what `-w` ignores inside a line), and
+ * form feed and vertical tab, which `-w` does not ignore but which would otherwise preview as nothing.
+ */
 const GLYPHS: Record<string, string> = { ' ': '·', '\t': '→', '\r': '␍', '\f': '␌', '\v': '␋' };
 /** `s` with its whitespace made visible; one glyph per character, so indices are kept. */
 const visibleWhitespace = (s: string): string => s.replace(/[ \t\r\f\v]/g, (c) => GLYPHS[c]);

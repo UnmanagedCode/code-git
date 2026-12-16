@@ -1,11 +1,11 @@
 import type { FileDiff, Whitespace } from '@/features/diff/api';
 import { discardLines, stageLines, unstageLines, type LineSelection, type MappedSelection } from '@/features/workdir/api';
-import { confirm, confirmStore } from '@/lib/confirm';
+import { confirm } from '@/lib/confirm';
 import type { Target } from '@/lib/endpoints';
 import { setNotice } from '@/state/diff';
 import { clearLineSelection } from '@/state/lineSelection';
 import { refreshAfterWrite } from '@/state/workdir';
-import { currentLineTarget } from './target';
+import { currentLineTarget, mayAct } from './target';
 import { hiddenLines, mapIfIgnored, plural, previewLines } from './whitespace';
 
 export type LineAction = 'stage' | 'unstage' | 'discard';
@@ -46,13 +46,14 @@ function approve(action: LineAction, fd: FileDiff, m: MappedSelection): Promise<
  * file. With Ignore whitespace on, the selection is mapped onto the real diff first (features/staging/whitespace.ts).
  * A discard asks first, showing the lines it removes; a stage or unstage asks only when hidden whitespace changes come
  * with it. A refusal (STALE_DIFF, SELECTION_UNSUPPORTED, …), from the mapping or the write, goes to the diff header's
- * notice. A mapping that comes back after the view moved on (features/staging/target.ts), or while another
- * confirmation is open, is dropped: no dialog, no write. After a write the lists, summary and diff reload, and the
- * selection clears if the view still shows the file it was made on. Resolves whether it ran and succeeded.
+ * notice. A mapping that comes back after the view moved on, or while a confirmation or the stash dialog is open
+ * (`mayAct`, features/staging/target.ts), is dropped: no dialog, no write. After a write the lists, summary and diff
+ * reload, and the selection clears if the view still shows the file it was made on. Resolves whether it ran and
+ * succeeded.
  */
 export async function applyLines(t: Target, action: LineAction, fd: FileDiff, context: number | 'full', req: LineSelection[], ws: Whitespace): Promise<boolean> {
-  if (!req.length) return false;
   const target = currentLineTarget(t);
+  if (!req.length || target === null) return false;
   const current = () => currentLineTarget(t) === target;
   const fail = (e: unknown) => setNotice(t, `Could not ${VERB[action]} the selection: ${e instanceof Error ? e.message : String(e)}`);
   const finish = async (ok: boolean): Promise<boolean> => {
@@ -69,7 +70,7 @@ export async function applyLines(t: Target, action: LineAction, fd: FileDiff, co
     fail(e);
     return finish(false);
   }
-  if (!current() || confirmStore.get()) return false;
+  if (!mayAct(t, target)) return false;
   if (!(await approve(action, fd, m))) return false;
   try {
     await OPS[action](t, m.request);

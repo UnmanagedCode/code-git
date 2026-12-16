@@ -1,14 +1,16 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
+import { HISTORY_PANEL_ID } from '@/features/history/open';
 import { Shell } from '@/shell/Shell';
 import { setPrefs, setSelection } from '@/state/diff';
+import { showPanel } from '@/state/shownPanel';
 import { dispatchTabs } from '@/state/tabs';
 import { dfile, fdiff, filesResult, hunk, OID } from '@/test/diffFixtures';
 import { json } from '@/test/fixtures';
 import { workdirWorld, type WorkdirWorld } from '@/test/workdirWorld';
 import type { DiffFile, DiffSource } from './api';
-import { openDiff } from './openDiff';
+import { closeDiff, openDiff } from './openDiff';
 
 const APP = { project: 'app', worktree: null };
 const H1 = '@@ -1,3 +1,3 @@ fn';
@@ -241,7 +243,7 @@ const view = async (path: string) => {
   await waitFor(() => expect(toggles()).toHaveLength(4));
 };
 async function showTwo(answers: WorkdirWorld['answers']) {
-  const w = await show({ kind: 'unstaged' }, M, { unstaged: [M, N], staged: [], fileDiffs: { [M.path]: FD, [N.path]: FD }, answers });
+  const w = await show({ kind: 'unstaged' }, M, { unstaged: [M, N], staged: [], fileDiffs: { [M.path]: FD, [N.path]: { ...FD, path: N.path } }, answers });
   act(() => setPrefs({ ignoreWhitespace: true }));
   await waitFor(() => expect(within(diff()).getAllByRole('button', { name: 'Stage hunk' })).toHaveLength(2));
   return w;
@@ -293,6 +295,76 @@ test('a stale mapping keeps the newer selection on the other file', async () => 
   expect(w.posts('stage.stageLines')).toEqual([]);
   expect(btn('Select added line 2').getAttribute('aria-pressed')).toBe('true');
   expect(within(diff()).getByRole('toolbar', { name: 'Line selection' }).textContent).toContain('1 line selected');
+});
+
+const reopen = (kind: 'unstaged' | 'staged') => act(() => openDiff(APP, { kind }, { path: M.path }));
+// Invariant: a mapping belongs to the diff it was started on. Once that diff is replaced (closed and reopened on the
+// same file, reopened as the staged diff, its tab closed and reopened) or hidden behind another centre panel, its
+// result opens no dialog and writes nothing, hidden lines or not. Ignore whitespace is on from the start, so the new
+// diff's list generation is the old one's.
+describe.each([false, true])('a mapping whose diff was replaced (hidden lines: %s)', (hidden) => {
+  test.each([
+    ['closed and reopened on the same file', () => { act(() => closeDiff(APP)); reopen('unstaged'); }],
+    ['closed and reopened as the staged diff', () => { act(() => closeDiff(APP)); reopen('staged'); }],
+    ['its tab closed and reopened', () => {
+      act(() => dispatchTabs({ type: 'close', index: 0 }));
+      act(() => dispatchTabs({ type: 'open', tab: APP }));
+      reopen('unstaged');
+    }],
+  ])('%s: no dialog, no write', async (_n, replace) => {
+    const m = held<unknown>();
+    act(() => setPrefs({ ignoreWhitespace: true }));
+    const w = await show({ kind: 'unstaged' }, M, { answers: { 'stage.mapLines': () => m.promise } });
+    await userEvent.click(within(diff()).getAllByRole('button', { name: 'Stage hunk' })[0]);
+    await waitFor(() => expect(w.posts('stage.mapLines')).toHaveLength(1));
+    replace();
+    await rendered();
+    await waitFor(() => expect(toggles()).toHaveLength(4));
+    m.resolve(mapped(hidden));
+    await flush();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(w.posts('stage.stageLines')).toEqual([]);
+    expect(w.posts('stage.unstageLines')).toEqual([]);
+  });
+
+  test('another centre panel shown in its place: no dialog, no write', async () => {
+    const m = held<unknown>();
+    const w = await showTwo({ 'stage.mapLines': () => m.promise });
+    await userEvent.click(within(diff()).getAllByRole('button', { name: 'Stage hunk' })[0]);
+    await waitFor(() => expect(w.posts('stage.mapLines')).toHaveLength(1));
+    act(() => showPanel(APP, HISTORY_PANEL_ID));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Diff' })).toBeNull());
+    m.resolve(mapped(hidden));
+    await flush();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(w.posts('stage.stageLines')).toEqual([]);
+  });
+});
+
+// Invariant: with actions in flight on two files at once, each file's buttons stay busy until its own mapping
+// settles, whichever file is viewed in between.
+test('overlapping actions on two files: each stays busy until its own mapping settles', async () => {
+  const a = held<unknown>();
+  const b = held<unknown>();
+  const w = await showTwo({ 'stage.mapLines': (p: { path: string }) => (p.path === M.path ? a.promise : b.promise) });
+  const busy = () => within(diff()).getAllByRole('button', { name: 'Stage hunk' }).map((x) => x.hasAttribute('disabled'));
+  await userEvent.click(within(diff()).getAllByRole('button', { name: 'Stage hunk' })[0]);
+  await view(N.path);
+  await userEvent.click(within(diff()).getAllByRole('button', { name: 'Stage hunk' })[0]);
+  await waitFor(() => expect(w.posts('stage.mapLines')).toHaveLength(2));
+  await view(M.path);
+  expect(busy()).toEqual([true, true]);
+  b.resolve(mapped(false));
+  await flush();
+  expect(busy()).toEqual([true, true]);
+  await view(N.path);
+  expect(busy()).toEqual([false, false]);
+  a.resolve(mapped(false));
+  await flush();
+  await view(M.path);
+  expect(busy()).toEqual([false, false]);
+  // Both results came back for a file no longer viewed: neither wrote.
+  expect(w.posts('stage.stageLines')).toEqual([]);
 });
 
 // Invariant: a line selection belongs to the diff it was made on: a layout flip (same request) keeps it, a scope flip

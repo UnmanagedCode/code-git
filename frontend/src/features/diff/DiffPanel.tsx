@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { applyLines, type LineAction } from '@/features/staging/actions';
 import { HunkActions } from '@/features/staging/HunkActions';
 import { canPartial } from '@/features/staging/partial';
-import { currentLineTarget, lineTargetOf } from '@/features/staging/target';
+import { currentLineTarget, lineTargetOf, mayAct } from '@/features/staging/target';
 import { hiddenLines, mapIfIgnored, previewLines } from '@/features/staging/whitespace';
 import { SelectionBar } from '@/features/staging/SelectionBar';
 import { openStashSave } from '@/features/stash/actions';
@@ -17,7 +17,6 @@ import { useStore } from '@/state/store';
 import {
   contextFor, diffStore, fileKey, forceFile, loadFile, loadList, prefsStore, setNotice, setSelection, whitespaceFor,
 } from '@/state/diff';
-import { stashDialogStore } from '@/state/stashDialog';
 import { tabKey, type Tab } from '@/state/tabs';
 import { workdirOf, workdirStore } from '@/state/workdir';
 import type { Marks, StagingView } from './CodeLine';
@@ -95,35 +94,43 @@ function DiffView({ tab }: { tab: Tab }) {
   const generation = state?.generation ?? 0;
   const sel = useLineSelection(tab, key, generation);
   // Busy for the file an action was started on only: another file, tab or whitespace setting is not blocked by it.
-  const target = lineTargetOf(tab, key, generation);
-  const [busyFor, setBusyFor] = useState<string | null>(null);
-  const linesBusy = busyFor === target;
-  const settle = (t: string) => setBusyFor((b) => (b === t ? null : b));
+  // Counted per target, so actions in flight on several files keep each busy until its own settles.
+  const target = lineTargetOf(tab, state ?? null, key);
+  const [busy, setBusy] = useState<ReadonlyMap<string, number>>(new Map());
+  const linesBusy = (busy.get(target) ?? 0) > 0;
+  const hold = (t: string, by: 1 | -1) => setBusy((m) => {
+    const n = (m.get(t) ?? 0) + by;
+    const next = new Map(m);
+    if (n > 0) next.set(t, n);
+    else next.delete(t);
+    return next;
+  });
   const partial = !!file && !!state && canPartial(file, diff, prefs, state.source);
   const section = state?.source.kind === 'staged' ? 'staged' : 'unstaged';
   const runLines = (action: LineAction, req: ReturnType<typeof toRequest>) => {
     if (!diff) return;
-    setBusyFor(target);
-    void applyLines(tab, action, diff, context, req, ws).finally(() => settle(target));
+    const issued = target;
+    hold(issued, 1);
+    void applyLines(tab, action, diff, context, req, ws).finally(() => hold(issued, -1));
   };
   // Lines are stashed only from a file with nothing staged (stash.pushLines refuses it otherwise).
   useStore(workdirStore);
   const stagedFiles = workdirOf(tab).staged?.files;
   const stashable = section === 'unstaged' && !!file && !!stagedFiles && !stagedFiles.some((f) => f.path === file.path);
   // With Ignore whitespace on, the selection is mapped first: the dialog counts the real lines and notes the hidden ones.
-  // A mapping that comes back after the view moved on, or while a stash dialog is already open, is dropped.
+  // A mapping that comes back after the view moved on, or while a confirmation or stash dialog is open, is dropped.
   const stashLines = (req: LineSelection[]) => {
     if (!diff || !req.length) return;
     const issued = target;
-    setBusyFor(issued);
+    hold(issued, 1);
     setNotice(tab, null);
     void mapIfIgnored(tab, 'stash', diff, context, req, ws).then((m) => {
-      if (currentLineTarget(tab) !== issued || stashDialogStore.get()) return;
+      if (!mayAct(tab, issued)) return;
       const hidden = previewLines(hiddenLines(m));
       openStashSave(tab, { mode: 'lines', request: m.request, count: m.lines.length, ...(hidden.length ? { hidden } : {}) });
     }, (e: unknown) => {
       if (currentLineTarget(tab) === issued) setNotice(tab, `Could not stash the selection: ${e instanceof Error ? e.message : String(e)}`);
-    }).finally(() => settle(issued));
+    }).finally(() => hold(issued, -1));
   };
   const staging = useMemo<StagingView | undefined>(() => (partial && diff && key ? {
     selected: sel.keys,

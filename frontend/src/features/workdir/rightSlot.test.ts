@@ -16,7 +16,7 @@ const STASHES = [{ oid: W, parents: [A, I, U], selector: 'stash@{0}', time: 1, s
 const diff = (source: DiffSource, resolved?: string): DiffTabState => ({
   source,
   list: { loading: false, error: null, whitespace: 'none', result: resolved ? { files: [], pair: { old: { type: 'index' }, new: { type: 'worktree' } }, commit: { oid: resolved, parents: [] }, mergeBase: null, series: null } : null },
-  selected: [], viewed: null, forced: [], files: new Map(), notice: null, generation: 1,
+  selected: [], viewed: null, forced: [], files: new Map(), notice: null, generation: 1, instance: 1,
 });
 const commitRow = (o: string): SelectedRow => ({ kind: 'commit', oid: o });
 const stashRow = (o: string): SelectedRow => ({ kind: 'stash', oid: o });

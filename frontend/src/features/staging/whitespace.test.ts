@@ -5,9 +5,9 @@ import { previewLines } from './whitespace';
 
 const line = (kind: 'add' | 'del', text: string, hidden = true, noNewline = false): MappedLine => ({ kind, no: 1, text, noNewline, hidden });
 
-// Invariant: every character `-w` ignores inside a line shows as its own glyph in a hidden preview, so a pair that
-// differs only in it never previews identically.
-test.each([[' ', '·'], ['\t', '→'], ['\r', '␍'], ['\f', '␌'], ['\v', '␋']])('a hidden b → b%j pair previews differently, the character as %s', (c, glyph) => {
+// Invariant: each whitespace character on a hidden line (space, tab, CR, form feed, vertical tab) shows as its own
+// glyph, so a pair that differs only in it never previews identically.
+test.each([[' ', '·'], ['\t', '→'], ['\r', '␍'], ['\f', '␌'], ['\v', '␋']])('whitespace on a hidden line: a b → b%j pair previews differently, the character as %s', (c, glyph) => {
   const [del, add] = previewLines([line('del', 'b'), line('add', `b${c}`)]);
   expect(del).not.toBe(add);
   expect(add).toBe(`+b${glyph}`);

@@ -151,6 +151,38 @@ test('a stash mapping that comes back after a file switch opens no dialog', asyn
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
+// Invariant: one modal at a time. A late stage mapping opens nothing and writes nothing while the stash dialog is
+// open, hidden lines or not; a late stash mapping opens no stash dialog while a confirmation (Discard all…) is open.
+test.each([false, true])('a late stage mapping (hidden lines: %s) leaves a stash dialog opened meanwhile alone and writes nothing', async (hidden) => {
+  const m = held<unknown>();
+  const w = await show('unstaged', { unstaged: [M], staged: [], answers: { 'stage.mapLines': () => m.promise } });
+  act(() => setPrefs({ ignoreWhitespace: true }));
+  await waitFor(() => expect(within(diff()).getAllByRole('button', { name: 'Stage hunk' })).toHaveLength(2));
+  await userEvent.click(within(diff()).getAllByRole('button', { name: 'Stage hunk' })[1]);
+  await waitFor(() => expect(w.posts('stage.mapLines')).toHaveLength(1));
+  await userEvent.click(screen.getByRole('button', { name: 'Stash changes…' }));
+  const d = await screen.findByRole('dialog', { name: 'Stash changes' });
+  m.resolve(mapped(hidden));
+  await flush();
+  expect(screen.getAllByRole('dialog')).toEqual([d]);
+  expect(w.posts('stage.stageLines')).toEqual([]);
+});
+
+test('a late stash mapping opens no stash dialog while a Discard all… confirmation is open', async () => {
+  const m = held<unknown>();
+  const w = await show('unstaged', { unstaged: [M], staged: [], answers: { 'stage.mapLines': () => m.promise } });
+  act(() => setPrefs({ ignoreWhitespace: true }));
+  await waitFor(() => expect(within(diff()).getAllByRole('button', { name: 'Stash hunk…' })).toHaveLength(2));
+  await userEvent.click(within(diff()).getAllByRole('button', { name: 'Stash hunk…' })[1]);
+  await waitFor(() => expect(w.posts('stage.mapLines')).toHaveLength(1));
+  await userEvent.click(screen.getByRole('button', { name: 'Discard all…' }));
+  const d = await screen.findByRole('dialog');
+  m.resolve(mapped(true));
+  await flush();
+  expect(screen.getAllByRole('dialog')).toEqual([d]);
+  expect(screen.queryByRole('dialog', { name: 'Stash changes' })).toBeNull();
+});
+
 test('the Changes panel\'s "Stash changes…" is disabled with no changes', async () => {
   workdirWorld({ unstaged: [], staged: [] });
   render(<Shell />);
