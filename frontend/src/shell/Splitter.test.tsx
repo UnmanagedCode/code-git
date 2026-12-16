@@ -211,6 +211,13 @@ test('a lost-capture event from a child element does not end the drag', () => {
   expect(preview).not.toHaveBeenCalledWith(VALUE);
 });
 
+// Pins: drag state is exposed as soon as the press starts, before any move (on touch the only feedback that the handle is grabbed).
+test('data-dragging is set right after the press, before any move', () => {
+  const { h } = setup();
+  down(h, 50);
+  expect(h.hasAttribute('data-dragging')).toBe(true);
+});
+
 // Pins: drag feedback is exposed as data-dragging, independent of hover media, and cleared by every way a drag ends.
 test.each(['pointerUp', 'pointerCancel', 'lostPointerCapture'] as const)('data-dragging is set during a drag and gone after %s', (end) => {
   const { h } = setup();

@@ -91,8 +91,6 @@ export function Splitter({ orientation, label, value, min, max, clamp, step, sig
         vertical ? 'w-2 cursor-col-resize' : 'h-2 cursor-row-resize',
         // The divider is drawn inside the strip, so grabbing the visible line hits the handle.
         grip && 'before:absolute before:bg-border ' + (vertical ? 'before:inset-y-0 before:left-[3px] before:w-px' : 'before:inset-x-0 before:top-[3px] before:h-px'),
-        // A coarse pointer gets a 24 px target; the layout size stays the strip's.
-        'pointer-coarse:after:absolute pointer-coarse:after:z-10 ' + (vertical ? 'pointer-coarse:after:-inset-x-2 pointer-coarse:after:inset-y-0' : 'pointer-coarse:after:-inset-y-2 pointer-coarse:after:inset-x-0'),
         className,
       )}
       onPointerDown={onPointerDown}

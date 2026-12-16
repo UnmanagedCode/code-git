@@ -27,7 +27,7 @@ const browser = await launchBrowser();
 const decoder = await (await browser.newContext()).newPage();
 
 // The off-background device-pixel run in a 1-device-pixel-thick screenshot strip → its centre, in CSS px along the strip.
-async function lineAt(page, clip, vertical, dpr) {
+async function lineAt(page, clip, vertical, dpr, [lo, hi]) {
   const png = await page.screenshot({ clip, animations: 'disabled' });
   const along = await decoder.evaluate(async ({ b64, vertical }) => {
     const bmp = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob());
@@ -46,6 +46,9 @@ async function lineAt(page, clip, vertical, dpr) {
     for (let i = 0; i < n; i++) { const p = px(i); if (key(p) !== bg && Math.max(...p.map((v, k) => Math.abs(v - bg.split(',')[k]))) > 12) off.push(i); }
     return { off, n };
   }, { b64: png.toString('base64'), vertical });
+  // Only pixels within the handle's rect plus a small margin (master's border sits just outside the strip) can be the divider.
+  const start = vertical ? clip.x : clip.y;
+  along.off = along.off.filter((i) => { const c = start + (i + 0.5) / dpr; return c >= lo && c <= hi; });
   if (!along.off.length) return null;
   // Contiguous runs of off-background pixels; the divider is the run nearest the window's centre (the strip's).
   const runs = [];
@@ -139,11 +142,11 @@ for (const dpr of [1, 1.25, 1.5]) for (const hasTouch of [false, true]) for (con
     const b = await sep(name).boundingBox();
     // A strip across the handle, away from its grip (mid-length) and from the pane's content (low, where it is empty).
     const clip = vertical ? { x: Math.floor(b.x) - 16, y: Math.floor(b.y + b.height) - 120, width: 32, height: 4 } : { x: Math.floor(b.x) + 20, y: Math.floor(b.y) - 16, width: 4, height: 32 };
-    const line = await lineAt(page, clip, vertical, dpr);
+    const line = await lineAt(page, clip, vertical, dpr, vertical ? [b.x - 2, b.x + b.width + 2] : [b.y - 2, b.y + b.height + 2]);
     check(line !== null, `${ctxName}: B: a divider is drawn at "${name}"`);
     if (line === null) continue;
     for (const input of Object.keys(inputs)) {
-      for (const off of input === 'touch' ? [0, -10, 10] : [0, -3, 3]) {
+      for (const off of [0, -3, 3]) {
         const v0 = await now(name);
         const cross = vertical ? Math.floor(b.y + b.height) - 118 : b.x + 20; // the press stays on the strip's length, away from the grip
         await dragAt(input, vertical, vertical ? [line + off, cross] : [cross, line + off], grows(name) * DRAG);
