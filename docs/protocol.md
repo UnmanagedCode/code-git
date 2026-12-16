@@ -117,7 +117,7 @@ Every diff op takes a `source` (`parseSource`, `resolveSource` and `pairArgs` in
 
 - `params`: `{source, whitespace?}`.
 - Runs `git diff … --raw --numstat -z --no-abbrev <pair> --`, capped at `DIFF_LIMITS.listMaxOutputBytes` (`src/git/diff/limits.js`); for an index → worktree pair also `git ls-files --others --exclude-standard -z`.
-- Each raw record is joined to its own numstat record by path (`parseRawNumstat`). With `whitespace` other than `none`, git keeps a file whose only change is whitespace in `--raw` but leaves it out of `--numstat`: it is left out of `files` (no counts are invented). A whitespace-only rename stays, with git's counts.
+- Each raw record is joined to its own numstat record by path, compared as bytes (`parseRawNumstat`); paths are decoded as UTF-8 (invalid bytes replaced) only after the join. With `whitespace` other than `none`, git keeps a file whose only change is whitespace in `--raw` but leaves it out of `--numstat`: it is left out of `files` (no counts are invented). A whitespace-only rename stays, with git's counts.
 - `result`: `Resolved` + `files: DiffFile[]`, in git's order, untracked files last:
 
 | `DiffFile` field | Meaning |

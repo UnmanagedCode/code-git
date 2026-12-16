@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
 import { test } from 'node:test';
 import { hostile, noViolations, opWorld } from './_ops.js';
 
@@ -52,4 +54,37 @@ test('diff.files of a commit, whitespace all: the whitespace-only file leaves th
   w.repo.git('commit', '-q', '-m', 'change');
   const r = await w.op('diff.files', { source: { kind: 'commit', rev: 'HEAD' }, whitespace: 'all' });
   assert.deepEqual(r.files.map(row).sort(), [['edit.txt', null, 'M', 1, 1], ['moved.txt', 'move.txt', 'R', 0, 0]]);
+});
+
+// Invariant: two paths that differ only in invalid UTF-8 bytes (both shown as `a�.txt`) never share or swap
+// records: with and without a whitespace flag, in diff.files (staged, unstaged, commit) and graph.commit, each keeps
+// its own oids and counts, and a whitespace-only one alone leaves a whitespace-flagged list.
+test('paths differing only in invalid UTF-8 bytes keep their own records in diff.files and graph.commit', async (t) => {
+  const w = await opWorld(t);
+  const name = (b) => Buffer.concat([Buffer.from(`${w.repo.dir}/a`), Buffer.from([b]), Buffer.from('.txt')]);
+  const put = (b, c) => fs.writeFileSync(name(b), c);
+  put(0xfe, '  x\ny\n');
+  put(0xff, 'p\n');
+  w.repo.git('add', '-A');
+  w.repo.git('commit', '-q', '-m', 'base');
+  hostile(w.repo);
+  // argv is UTF-8, so the blobs are named by content, not by path.
+  const blob = (c) => execFileSync('git', ['hash-object', '--stdin'], { input: c }).toString().trim();
+  const fe = blob('  x\ny\n');
+  const ff = blob('p\n');
+  put(0xfe, '\tx\ny\n'); // whitespace only
+  put(0xff, 'p\nq\nr\ns\n'); // +3
+  const row = (f) => [f.path, f.oldOid, f.added, f.deleted];
+  const S = 'a�.txt';
+  const list = async (kind, whitespace) => (await w.op('diff.files', { source: { kind }, whitespace })).files.filter((f) => f.status === 'M').map(row);
+  assert.deepEqual(await list('unstaged', 'all'), [[S, ff, 3, 0]]);
+  assert.deepEqual(await list('unstaged', 'none'), [[S, fe, 1, 1], [S, ff, 3, 0]]);
+  w.raw('add', '-A');
+  assert.deepEqual(await list('staged', 'all'), [[S, ff, 3, 0]]);
+  assert.deepEqual(await list('staged', 'none'), [[S, fe, 1, 1], [S, ff, 3, 0]]);
+  w.raw('commit', '-q', '-m', 'change');
+  const head = w.raw('rev-parse', 'HEAD').toString().trim();
+  assert.deepEqual((await w.op('diff.files', { source: { kind: 'commit', rev: head }, whitespace: 'all' })).files.map(row), [[S, ff, 3, 0]]);
+  const c = await w.op('graph.commit', { oid: head });
+  assert.deepEqual(c.files.map((f) => [f.path, f.added, f.deleted]), [[S, 1, 1], [S, 3, 0]]);
 });

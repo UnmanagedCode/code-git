@@ -163,7 +163,7 @@ export const ops = [
       try {
         const r = await git(['diff-tree', '-r', '-z', '--no-commit-id', '--raw', '--numstat', '--no-abbrev', '-M', '--root', '--no-ext-diff', '--no-textconv',
           ...meta.parents.slice(0, 1), oid]);
-        files = parseRawNumstat(text(r)).map(({ status, path, oldPath, added, deleted, binary, submodule }) => ({ status, path, oldPath, added, deleted, binary, submodule }));
+        files = parseRawNumstat(r.stdout).map(({ status, path, oldPath, added, deleted, binary, submodule }) => ({ status, path, oldPath, added, deleted, binary, submodule }));
       } catch (e) {
         if (!(e instanceof Refusal) || e.code === 'CANCELLED') throw e;
         filesError = { code: e.code, message: e.message, ...(e.extra.limitBytes ? { limitBytes: e.extra.limitBytes } : {}) };

@@ -1,5 +1,5 @@
 import { Refusal } from '../../refusals.js';
-import { parseFilePatch } from '../parse/diff.js';
+import { asShown, parseFilePatch } from '../parse/diff.js';
 
 // Builds the patch that stages, unstages or discards a selection of one file's lines (docs/protocol.md → Stage
 // selection). Pure: the op reads the diff and applies the result. The diff is a latin1 string (one character per byte),
@@ -7,9 +7,7 @@ import { parseFilePatch } from '../parse/diff.js';
 
 const HUNK_RE = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/;
 const NO_NEWLINE = '\\ No newline at end of file';
-const utf8 = new TextDecoder('utf-8', { fatal: false });
-/** A latin1 string as the UI saw it: its bytes decoded as UTF-8, invalid bytes replaced. */
-export const asShown = (s) => utf8.decode(Buffer.from(s, 'latin1'));
+export { asShown };
 
 /** Header lines that make a file whole-file only: added, deleted, renamed, copied, conflicted, binary. */
 const WHOLE_FILE = ['new file mode ', 'deleted file mode ', 'rename from ', 'copy from ', 'diff --cc ', 'diff --combined ', 'Binary files ', 'GIT binary patch'];

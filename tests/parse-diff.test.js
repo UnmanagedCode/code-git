@@ -6,7 +6,10 @@ const O1 = '1'.repeat(40);
 const O2 = '2'.repeat(40);
 const Z = '0'.repeat(40);
 const rec = (m1, m2, o1, o2, s, ...paths) => [`:${m1} ${m2} ${o1} ${o2} ${s}`, ...paths];
-const nul = (...fields) => `${fields.join('\0')}\0`;
+/** The fields as git prints them with -z: UTF-8 text, NUL-terminated, as stdout bytes. */
+const nul = (...fields) => Buffer.from(`${fields.join('\0')}\0`, 'utf8');
+/** Fields whose characters are bytes (latin1): for paths that are not valid UTF-8. */
+const nulBytes = (...fields) => Buffer.from(`${fields.join('\0')}\0`, 'latin1');
 
 test('parseRawNumstat: modify, add, delete, rename with score, binary, mode change; each joined to its own counts', () => {
   const out = nul(
@@ -42,7 +45,7 @@ test('parseRawNumstat: paths with a space, a tab, a newline and a leading colon 
 test('parseRawNumstat: a gitlink on either side is a submodule; an empty output is no files', () => {
   const out = nul(...rec('160000', '160000', O1, O2, 'M', 'vendor/lib'), ...rec('000000', '160000', Z, O2, 'A', 'vendor/new'), '1\t1\tvendor/lib', '1\t0\tvendor/new');
   assert.deepEqual(parseRawNumstat(out).map((f) => f.submodule), [true, true]);
-  assert.deepEqual(parseRawNumstat(''), []);
+  assert.deepEqual(parseRawNumstat(Buffer.alloc(0)), []);
 });
 
 test('parseRawNumstat: an unmerged path listed twice (U then M) keeps only its U entry', () => {
@@ -209,4 +212,25 @@ test('parseRawNumstat: a numstat record with no raw record is an error, with or 
 test('parseRawNumstat: an unmerged path listed twice joins each record to its own counts, in order', () => {
   const out = nul(...rec('000000', '000000', Z, Z, 'U', 'c.txt'), ...rec('100644', '100644', O1, Z, 'M', 'c.txt'), '-\t-\tc.txt', '3\t1\tc.txt');
   assert.deepEqual(parseRawNumstat(out).map((f) => [f.status, f.added, f.binary]), [['U', null, true]]);
+});
+
+// Invariant: records are joined on the paths' bytes, not on their display decoding: two paths that decode to the same
+// text (invalid UTF-8 bytes → U+FFFD) never share or swap records, with or without dropUnstated; paths are decoded
+// for display after the join.
+test('parseRawNumstat: paths differing only in invalid UTF-8 bytes keep their own records; decoded for display after the join', () => {
+  const ws = nulBytes(
+    ...rec('100644', '100644', O1, O2, 'M', 'a\xfe.txt'), ...rec('100644', '100644', O2, O1, 'M', 'a\xff.txt'),
+    '3\t0\ta\xff.txt',
+  );
+  assert.deepEqual(parseRawNumstat(ws, { dropUnstated: true }).map((f) => [f.path, f.oldOid, f.added, f.deleted]), [['a\uFFFD.txt', O2, 3, 0]]);
+  assert.throws(() => parseRawNumstat(ws), /no numstat record for a/);
+  const both = nulBytes(
+    ...rec('100644', '100644', O1, O2, 'M', 'a\xfe.txt'), ...rec('100644', '100644', O2, O1, 'R090', 'a\xff.txt', 'b\xff.txt'),
+    '1\t2\ta\xfe.txt', '5\t6\t', 'a\xff.txt', 'b\xff.txt',
+  );
+  assert.deepEqual(parseRawNumstat(both).map((f) => [f.path, f.oldPath, f.oldOid, f.added, f.deleted]), [
+    ['a\uFFFD.txt', null, O1, 1, 2], ['b\uFFFD.txt', 'a\uFFFD.txt', O2, 5, 6],
+  ]);
+  // A valid multi-byte UTF-8 path decodes to its characters.
+  assert.deepEqual(parseRawNumstat(nul(...rec('100644', '100644', O1, O2, 'M', 'café.txt'), '1\t1\tcafé.txt')).map((f) => f.path), ['café.txt']);
 });

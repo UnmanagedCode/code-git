@@ -54,7 +54,7 @@ export const ops = [
         { maxOutputBytes: DIFF_LIMITS.listMaxOutputBytes },
       );
       // A whitespace flag leaves a whitespace-only file out of --numstat but not --raw: it has no change to show.
-      const files = parseRawNumstat(decoder.decode(r.stdout), { dropUnstated: p.whitespace !== 'none' });
+      const files = parseRawNumstat(r.stdout, { dropUnstated: p.whitespace !== 'none' });
       if (isWip(resolved.pair)) files.push(...await untracked(git));
       return {
         ...resolved,
