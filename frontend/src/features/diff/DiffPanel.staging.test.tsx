@@ -2,10 +2,12 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, test } from 'vitest';
 import { HISTORY_PANEL_ID } from '@/features/history/open';
+import { lineTargetOf } from '@/features/staging/target';
 import { Shell } from '@/shell/Shell';
-import { setPrefs, setSelection } from '@/state/diff';
+import { contextFor, diffStore, fileKey, prefsStore, setPrefs, setSelection, whitespaceFor } from '@/state/diff';
+import { linesBusyStore } from '@/state/linesBusy';
 import { showPanel } from '@/state/shownPanel';
-import { dispatchTabs } from '@/state/tabs';
+import { dispatchTabs, tabKey } from '@/state/tabs';
 import { dfile, fdiff, filesResult, hunk, OID } from '@/test/diffFixtures';
 import { json } from '@/test/fixtures';
 import { workdirWorld, type WorkdirWorld } from '@/test/workdirWorld';
@@ -367,16 +369,8 @@ test('overlapping actions on two files: each stays busy until its own mapping se
   expect(w.posts('stage.stageLines')).toEqual([]);
 });
 
-// Invariant: an action's busy state outlives the diff view's remount on a tab switch: back on the tab, the file stays
-// busy until its own mapping settles, and only one write is posted. Ignore whitespace is either on before the diff
-// opens (a persisted pref: the token the view mounts with is the one the action uses) or turned on after it.
-test.each([
-  ['on before the diff opens', true],
-  ['turned on after the diff opens', false],
-])('a pending mapping keeps its file busy across a tab switch and back; one write (Ignore whitespace %s)', async (_n, before) => {
-  const m = held<unknown>();
-  if (before) act(() => setPrefs({ ignoreWhitespace: true }));
-  const w = await showTwo({ 'stage.mapLines': () => m.promise });
+/** Clicks Stage hunk on src/a.ts, switches to another tab and back while its mapping is held; resolves it. */
+async function stageAcrossTabSwitch(w: ReturnType<typeof workdirWorld>, m: ReturnType<typeof held<unknown>>) {
   const stage = () => within(diff()).getAllByRole('button', { name: 'Stage hunk' })[0];
   await userEvent.click(stage());
   await waitFor(() => expect(w.posts('stage.mapLines')).toHaveLength(1));
@@ -391,6 +385,56 @@ test.each([
   await flush();
   expect(w.posts('stage.mapLines')).toHaveLength(1);
   expect(w.posts('stage.stageLines')).toHaveLength(1);
+}
+
+/**
+ * The target DiffView computes from the current state, as on its render: the viewed file's key only once the list
+ * holds it. Read inside the act that opens the diff, it is the first render's target.
+ */
+function renderedTarget(): string {
+  const s = diffStore.get().get(tabKey(APP))!;
+  const file = s.list.result?.files.find((f) => f.path === s.viewed);
+  const p = prefsStore.get();
+  return lineTargetOf(APP, s, file ? fileKey(file.path, contextFor(p), whitespaceFor(p)) : null);
+}
+
+// Invariant: an action's busy state outlives the diff view's remount on a tab switch: back on the tab, the file stays
+// busy until its own mapping settles, and only one write is posted. Here the view's very first render already has the
+// target the action is recorded under (Ignore whitespace on before the diff opens, as a persisted pref, and the list
+// preloaded, as features/diff/commands.ts opens it), so a release keyed to the token the view mounted with would hit
+// the live one; the test checks that premise.
+test('a pending mapping keeps its file busy across a tab switch and back; one write (mounted with the action\'s target)', async () => {
+  const m = held<unknown>();
+  act(() => setPrefs({ ignoreWhitespace: true }));
+  const w = workdirWorld({
+    unstaged: [M, N], staged: [], fileDiffs: { [M.path]: FD, [N.path]: { ...FD, path: N.path } }, answers: { 'stage.mapLines': () => m.promise },
+  });
+  render(<Shell />);
+  act(() => dispatchTabs({ type: 'open', tab: APP }));
+  let mounted = '';
+  act(() => {
+    openDiff(APP, { kind: 'unstaged' }, { path: M.path, preloaded: filesResult([M, N], { pair: { old: { type: 'index' }, new: { type: 'worktree' } }, commit: null }) });
+    mounted = renderedTarget();
+  });
+  expect(mounted).toContain(fileKey(M.path, 3, 'all'));
+  await rendered();
+  await waitFor(() => expect(within(diff()).getAllByRole('button', { name: 'Stage hunk' })).toHaveLength(2));
+  const recorded: string[] = [];
+  const stop = linesBusyStore.subscribe(() => { for (const k of linesBusyStore.get().keys()) if (!recorded.includes(k)) recorded.push(k); });
+  try {
+    await stageAcrossTabSwitch(w, m);
+  } finally {
+    stop();
+  }
+  expect(recorded).toEqual([mounted]);
+});
+
+// Invariant: the same holds when Ignore whitespace is turned on after the diff opened (the list reloads, and the
+// target the action is recorded under is not the one the view mounted with).
+test('a pending mapping keeps its file busy across a tab switch and back; one write (Ignore whitespace turned on after)', async () => {
+  const m = held<unknown>();
+  const w = await showTwo({ 'stage.mapLines': () => m.promise });
+  await stageAcrossTabSwitch(w, m);
 });
 
 // Invariant: a line selection belongs to the diff it was made on: a layout flip (same request) keeps it, a scope flip
