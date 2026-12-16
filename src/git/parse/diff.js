@@ -20,6 +20,9 @@ export const asShown = (s) => utf8.decode(Buffer.from(s, 'latin1'));
  * of --numstat; such a record is dropped (no change to show). Otherwise a raw record without counts is an error, and so,
  * always, is a numstat record without a raw one.
  */
+/** A join key as shown in an error: each path decoded, a rename's two joined by an arrow. */
+const shownKey = (key) => key.split('\0').map(asShown).join(' → ');
+
 export function parseRawNumstat(bytes, { dropUnstated = false } = {}) {
   const f = bytes.toString('latin1').split('\0');
   if (f.at(-1) === '') f.pop();
@@ -60,9 +63,9 @@ export function parseRawNumstat(bytes, { dropUnstated = false } = {}) {
   for (const r of raw) {
     const s = stats.get(r.key)?.shift();
     if (s) joined.push({ ...r, ...s });
-    else if (!dropUnstated) throw new Error(`parseRawNumstat: no numstat record for ${asShown(r.key.replace('\0', ' → '))}`);
+    else if (!dropUnstated) throw new Error(`parseRawNumstat: no numstat record for ${shownKey(r.key)}`);
   }
-  for (const [key, left] of stats) if (left.length) throw new Error(`parseRawNumstat: numstat record for ${asShown(key.replace('\0', ' → '))} has no raw record`);
+  for (const [key, left] of stats) if (left.length) throw new Error(`parseRawNumstat: numstat record for ${shownKey(key)} has no raw record`);
   const unmerged = new Set(joined.filter((r) => r.status === 'U').map((r) => r.path));
   return joined
     .filter((r) => r.status === 'U' || !unmerged.has(r.path))

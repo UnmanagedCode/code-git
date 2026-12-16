@@ -234,3 +234,11 @@ test('parseRawNumstat: paths differing only in invalid UTF-8 bytes keep their ow
   // A valid multi-byte UTF-8 path decodes to its characters.
   assert.deepEqual(parseRawNumstat(nul(...rec('100644', '100644', O1, O2, 'M', 'café.txt'), '1\t1\tcafé.txt')).map((f) => f.path), ['café.txt']);
 });
+
+// Invariant: an error names a rename or copy as "old → new", each path decoded as shown (UTF-8 kept), with a real arrow.
+test('parseRawNumstat: an error names a rename by both decoded paths, joined by an arrow', () => {
+  const rename = rec('100644', '100644', O1, O2, 'R090', 'vieux/é.txt', 'neuf/é.txt');
+  assert.throws(() => parseRawNumstat(nul(...rename)), { message: 'parseRawNumstat: no numstat record for vieux/é.txt → neuf/é.txt' });
+  const stray = nul(...rec('100644', '100644', O1, O2, 'M', 'a.txt'), '1\t1\ta.txt', '2\t2\t', 'vieux/é.txt', 'neuf/é.txt');
+  assert.throws(() => parseRawNumstat(stray), { message: 'parseRawNumstat: numstat record for vieux/é.txt → neuf/é.txt has no raw record' });
+});

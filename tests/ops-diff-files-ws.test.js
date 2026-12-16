@@ -56,15 +56,18 @@ test('diff.files of a commit, whitespace all: the whitespace-only file leaves th
   assert.deepEqual(r.files.map(row).sort(), [['edit.txt', null, 'M', 1, 1], ['moved.txt', 'move.txt', 'R', 0, 0]]);
 });
 
-// Invariant: two paths that differ only in invalid UTF-8 bytes (both shown as `a�.txt`) never share or swap
-// records: with and without a whitespace flag, in diff.files (staged, unstaged, commit) and graph.commit, each keeps
-// its own oids and counts, and a whitespace-only one alone leaves a whitespace-flagged list.
+// Invariant: paths are joined on their bytes and decoded only for display. Two paths that differ only in invalid UTF-8
+// bytes (both shown as `a�.txt`) never share or swap records: with and without a whitespace flag, in diff.files
+// (staged, unstaged, commit) and graph.commit, each keeps its own oids and counts in git's byte order, and a
+// whitespace-only one alone leaves a whitespace-flagged list. A valid multi-byte path (`café.txt`) comes back intact.
 test('paths differing only in invalid UTF-8 bytes keep their own records in diff.files and graph.commit', async (t) => {
   const w = await opWorld(t);
   const name = (b) => Buffer.concat([Buffer.from(`${w.repo.dir}/a`), Buffer.from([b]), Buffer.from('.txt')]);
   const put = (b, c) => fs.writeFileSync(name(b), c);
   put(0xfe, '  x\ny\n');
   put(0xff, 'p\n');
+  const cafe = `${w.repo.dir}/café.txt`;
+  fs.writeFileSync(cafe, 'k\n');
   w.repo.git('add', '-A');
   w.repo.git('commit', '-q', '-m', 'base');
   hostile(w.repo);
@@ -72,19 +75,23 @@ test('paths differing only in invalid UTF-8 bytes keep their own records in diff
   const blob = (c) => execFileSync('git', ['hash-object', '--stdin'], { input: c }).toString().trim();
   const fe = blob('  x\ny\n');
   const ff = blob('p\n');
+  const ck = blob('k\n');
   put(0xfe, '\tx\ny\n'); // whitespace only
   put(0xff, 'p\nq\nr\ns\n'); // +3
+  fs.writeFileSync(cafe, 'm\nn\n'); // +2 -1
   const row = (f) => [f.path, f.oldOid, f.added, f.deleted];
   const S = 'a�.txt';
+  const C = [['café.txt', ck, 2, 1]];
   const list = async (kind, whitespace) => (await w.op('diff.files', { source: { kind }, whitespace })).files.filter((f) => f.status === 'M').map(row);
-  assert.deepEqual(await list('unstaged', 'all'), [[S, ff, 3, 0]]);
-  assert.deepEqual(await list('unstaged', 'none'), [[S, fe, 1, 1], [S, ff, 3, 0]]);
+  assert.deepEqual(await list('unstaged', 'all'), [[S, ff, 3, 0], ...C]);
+  assert.deepEqual(await list('unstaged', 'none'), [[S, fe, 1, 1], [S, ff, 3, 0], ...C]);
   w.raw('add', '-A');
-  assert.deepEqual(await list('staged', 'all'), [[S, ff, 3, 0]]);
-  assert.deepEqual(await list('staged', 'none'), [[S, fe, 1, 1], [S, ff, 3, 0]]);
+  assert.deepEqual(await list('staged', 'all'), [[S, ff, 3, 0], ...C]);
+  assert.deepEqual(await list('staged', 'none'), [[S, fe, 1, 1], [S, ff, 3, 0], ...C]);
   w.raw('commit', '-q', '-m', 'change');
   const head = w.raw('rev-parse', 'HEAD').toString().trim();
-  assert.deepEqual((await w.op('diff.files', { source: { kind: 'commit', rev: head }, whitespace: 'all' })).files.map(row), [[S, ff, 3, 0]]);
+  assert.deepEqual((await w.op('diff.files', { source: { kind: 'commit', rev: head }, whitespace: 'all' })).files.map(row), [[S, ff, 3, 0], ...C]);
+  // graph.commit lists no oids: each record's counts are distinct, so a swap or a mis-decoded name shows.
   const c = await w.op('graph.commit', { oid: head });
-  assert.deepEqual(c.files.map((f) => [f.path, f.added, f.deleted]), [[S, 1, 1], [S, 3, 0]]);
+  assert.deepEqual(c.files.map((f) => [f.path, f.added, f.deleted]), [[S, 1, 1], [S, 3, 0], ['café.txt', 2, 1]]);
 });
