@@ -1,9 +1,9 @@
 // The staging path, asserted on the seeded `stage` and `detached` projects (seed.mjs): the Changes panel lists (line
-// counts; the open diff's row marked, ↓ viewing the next file), Ignore whitespace hiding staging, a hunk staged in
-// Hunk+Split and two lines staged from the diff, lines
-// discarded after a confirmation, the Discard all dialog cancelled, a commit with the template pre-filled, a message-only
-// amend, Tree with a folder staged and unstaged and a row staged, the detached banner, and the Changes dialog on a phone. Each step is checked
-// against git itself. Runs in light then dark, each on a fresh seed; screenshots go to out/staging-*.png.
+// counts; the open diff's row marked, ↓ viewing the next file), a hunk staged in Hunk+Split and two lines staged from
+// the diff, lines discarded after a confirmation, the Discard all dialog cancelled, a commit with the template
+// pre-filled, a message-only amend, Tree with a folder staged and unstaged and a row staged, staging, discarding and
+// stashing with Ignore whitespace on (the seeded `stagews` project: hidden whitespace edits confirmed first), the
+// detached banner, and the Changes dialog on a phone. Each step is checked against git itself. Runs in light then dark, each on a fresh seed; screenshots go to out/staging-*.png.
 // Run: node harness/playwright/staging.mjs   (needs `npm run prepare` first, for frontend/dist)
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -11,7 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hermeticEnv } from '../../tests/_git.js';
 import { BROWSER } from './resolve.mjs';
-import { seed, STAGE_BASE } from './seed.mjs';
+import { seed, STAGE_BASE, WS_BASE, WS_EDITED } from './seed.mjs';
 
 const { withPage } = await import(BROWSER);
 const outDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'out');
@@ -25,8 +25,9 @@ const lines = (ls) => `${ls.join('\n')}\n`;
 
 for (const scheme of ['light', 'dark']) {
   const world = await seed();
-  const { stage } = world;
+  const { stage, stagews } = world;
   const git = (...args) => execFileSync('git', ['-C', stage.dir, ...args], { env: hermeticEnv(stage.home) }).toString();
+  const wsGit = (...args) => execFileSync('git', ['-C', stagews.dir, ...args], { env: hermeticEnv(stagews.home) }).toString();
   const indexOf = (p) => git('show', `:${p}`);
   try {
     await withPage(async (page) => {
@@ -84,18 +85,7 @@ for (const scheme of ['light', 'dark']) {
       await page.waitForFunction(() => document.querySelector('[aria-label="Viewed file"]')?.textContent?.includes('src/app.js'));
       await body.locator('[data-hunk-header]').nth(1).waitFor();
 
-      // 2b. Ignore whitespace on: no line toggles and no hunk buttons (a -w patch cannot be staged); off brings them back.
-      const ignoreWs = diff.getByRole('button', { name: 'Ignore whitespace', exact: true });
       const lineToggles = body.getByRole('button', { name: /^Select (added|removed) line/ });
-      await ignoreWs.click();
-      await page.waitForFunction(() => document.querySelectorAll('[data-diff-body] [aria-label^="Select "]').length === 0);
-      await body.locator('[data-hunk-header]').nth(1).waitFor();
-      check(await ignoreWs.getAttribute('aria-pressed') === 'true' && await lineToggles.count() === 0 && await diff.getByRole('button', { name: 'Stage hunk', exact: true }).count() === 0,
-        `${scheme}: Ignore whitespace on offers no line toggles and no Stage hunk`);
-      await shot('ignore-ws');
-      await ignoreWs.click();
-      await diff.getByRole('button', { name: 'Stage hunk', exact: true }).nth(1).waitFor();
-      check(await lineToggles.count() === 5, `${scheme}: Ignore whitespace off brings the toggles and Stage hunk back`);
 
       // 3. Hunk+Split: Stage hunk on the first header; the index gets line 3's change only. Then back to Inline.
       const layout = (name) => diff.getByRole('group', { name: 'Diff layout', exact: true }).getByRole('button', { name, exact: true });
@@ -194,6 +184,59 @@ for (const scheme of ['light', 'dark']) {
       await staged.getByRole('option', { name: /a\.md/ }).waitFor();
       check(JSON.stringify(cachedDocs()) === '["docs/a.md"]', `${scheme}: a row's Stage in Tree staged that file only`);
       await viewToggle.getByRole('button', { name: 'Path', exact: true }).click();
+
+      // 8c. Ignore whitespace on (`stagews`): Stage hunk asks first, listing the reindent hidden between its edits, and
+      // stages lines 5–7 only; Discard lines… on the other hunk asks once and restores its lines, hidden edit included;
+      // Stash hunk… on a file with nothing staged notes the hidden edit.
+      await page.goto(`${world.url}/?project=stagews`);
+      const wsRow = (p) => unstaged.locator(`[data-path="${p}"]`);
+      await wsRow('src/ws.js').click();
+      await body.locator('[data-hunk-header]').nth(1).waitFor();
+      const ignoreWs = diff.getByRole('button', { name: 'Ignore whitespace', exact: true });
+      await ignoreWs.click();
+      await page.waitForFunction(() => document.querySelectorAll('[data-diff-body] [data-hunk-header]').length === 2 && document.querySelectorAll('[data-diff-body] [aria-label^="Select "]').length === 8);
+      check(await ignoreWs.getAttribute('aria-pressed') === 'true' && await diff.getByRole('button', { name: 'Stage hunk', exact: true }).count() === 2,
+        `${scheme}: Ignore whitespace on offers line toggles and Stage hunk (two shown hunks; the lone reindent at line 30 hidden)`);
+      await diff.getByRole('button', { name: 'Stage hunk', exact: true }).first().click();
+      const wsConfirm = page.getByRole('dialog');
+      await wsConfirm.waitFor();
+      check((await wsConfirm.getByLabel('Lines').textContent()) === '-··const·w6·=·6;\n+→const·w6·=·6;',
+        `${scheme}: the Stage hunk confirmation lists the 2 hidden lines with visible whitespace`);
+      check(/\b2 hidden\b/.test(await wsConfirm.getByRole('heading').textContent()), `${scheme}: the confirmation counts the hidden changes`);
+      await shot('ws-confirm');
+      await wsConfirm.getByRole('button', { name: 'Stage with whitespace', exact: true }).click();
+      await wsConfirm.waitFor({ state: 'detached' });
+      await staged.getByRole('option', { name: /src\/ws\.js/ }).waitFor();
+      const wsStaged = WS_BASE.map((l, i) => (i >= 4 && i <= 6 ? WS_EDITED[i] : l));
+      for (let i = 0; i < 50 && wsGit('show', ':src/ws.js') !== lines(wsStaged); i++) await new Promise((r) => setTimeout(r, 100));
+      check(wsGit('show', ':src/ws.js') === lines(wsStaged), `${scheme}: Stage hunk staged lines 5–7 (line 6's reindent too), and not lines 3 and 30`);
+      await page.waitForFunction(() => document.querySelectorAll('[data-diff-body] [data-hunk-header]').length === 1);
+      await body.getByRole('button', { name: 'Select removed line 20', exact: true }).click();
+      await page.keyboard.down('Shift');
+      await body.getByRole('button', { name: 'Select added line 22', exact: true }).click();
+      await page.keyboard.up('Shift');
+      await diff.getByRole('button', { name: 'Discard lines…', exact: true }).click();
+      await wsConfirm.waitFor();
+      check((await wsConfirm.getByLabel('Lines').textContent()) === '-  const w20 = 20;\n-··const·w21·=·21;\n-  const w22 = 22;\n+  const w20 = 2000;\n+··const·w21·=·21;·\n+  const w22 = 2200;',
+        `${scheme}: one discard confirmation previews the real lines, the hidden ones with visible whitespace`);
+      await shot('ws-discard');
+      await wsConfirm.getByRole('button', { name: 'Discard lines', exact: true }).click();
+      await wsConfirm.waitFor({ state: 'detached' });
+      const wsLeft = WS_EDITED.map((l, i) => (i >= 19 && i <= 21 ? WS_BASE[i] : l));
+      const wsDisk = () => readFileSync(path.join(stagews.dir, 'src/ws.js'), 'utf8');
+      for (let i = 0; i < 50 && wsDisk() !== lines(wsLeft); i++) await new Promise((r) => setTimeout(r, 100));
+      check(wsDisk() === lines(wsLeft), `${scheme}: the discard restored lines 20–22 (line 21's trailing space too) and kept lines 3 and 30`);
+      await wsRow('src/other.js').click();
+      await diff.getByRole('button', { name: 'Stash hunk…', exact: true }).click();
+      const stashDlg = page.getByRole('dialog', { name: 'Stash changes', exact: true });
+      await stashDlg.waitFor();
+      const note = stashDlg.getByRole('note');
+      check(/\b2 whitespace changes\b/.test(await note.textContent()) && await stashDlg.getByText('6 lines of src/other.js', { exact: true }).isVisible(),
+        `${scheme}: Stash hunk… counts the mapped lines and notes the 2 hidden ones`);
+      await shot('ws-stash');
+      await stashDlg.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await stashDlg.waitFor({ state: 'detached' });
+      await ignoreWs.click();
 
       // 9. The detached project shows the banner and says so on the button.
       await page.goto(`${world.url}/?project=detached`);

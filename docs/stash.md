@@ -51,6 +51,7 @@ Selected hunks or lines of one file. Same request as the line staging ops (`sele
 6. `stash store --message=<W subject> <W>`.
 7. `apply -R --whitespace=nowarn --no-ignore-whitespace -` (the reverse patch, worktree only). A failure here → `GIT_FAILED` with `step: 'removeFromWorktree'`, `oid` (the stored stash) and `undo`: the stash holds the lines and the worktree still has them.
 
+- A selection made with Ignore whitespace on is first mapped by [`stage.mapLines`](protocol.md#stagemaplines-read-cancellable) (`action: 'stash'`, which also builds both patches); `pushLines` takes only real-diff requests. The save dialog then counts the mapped lines and notes the hidden ones.
 - Never `apply --index`. The temporary index file stays in the git dir, overwritten on each use.
 - `result`: `{oid, selector: 'stash@{0}', undo}`.
 

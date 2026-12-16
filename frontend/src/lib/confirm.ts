@@ -14,6 +14,8 @@ export interface ConfirmOptions {
   irreversible?: boolean;
   /** Lines shown in a monospace block, e.g. the lines a discard removes. */
   preview?: string[];
+  /** The confirm button's look: 'destructive' (the default) or 'default' for an action that removes nothing. */
+  tone?: 'destructive' | 'default';
   confirmLabel: string;
 }
 

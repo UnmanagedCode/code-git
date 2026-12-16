@@ -1,5 +1,5 @@
 import type { FileDiff } from '@/features/diff/api';
-import type { LineSelection } from '@/features/workdir/api';
+import type { LineSelection, MappedLine } from '@/features/workdir/api';
 
 // Pure helpers over a line selection: a set of `h:i` keys (hunk index, line index) naming add/del lines of one FileDiff.
 
@@ -46,9 +46,13 @@ export function toRequest(fd: FileDiff, keys: Iterable<string>): LineSelection[]
 export const hunkRequest = (fd: FileDiff, h: number): LineSelection[] =>
   toRequest(fd, fd.hunks[h].lines.flatMap((l, i) => (l.kind === 'context' ? [] : [lineKey(h, i)])));
 
-/** The selected lines as a preview: `-text` / `+text`, in request order. */
-export const previewLines = (fd: FileDiff, req: LineSelection[]): string[] =>
+/** The request's lines as MappedLine (none hidden), in request order: what a request made with whitespace shown names. */
+export const selectedLines = (fd: FileDiff, req: LineSelection[]): MappedLine[] =>
   req.flatMap((r) => {
     const h = fd.hunks.find((x) => x.header === r.header);
-    return r.lines.map((l) => `${h?.lines[l.index].kind === 'del' ? '-' : '+'}${l.text}`);
+    return r.lines.flatMap((l) => {
+      const d = h?.lines[l.index];
+      if (!d || d.kind === 'context') return [];
+      return [{ kind: d.kind, no: (d.kind === 'del' ? d.oldNo : d.newNo) ?? 0, text: l.text, noNewline: d.noNewline, hidden: false }];
+    });
   });

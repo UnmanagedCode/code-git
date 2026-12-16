@@ -20,7 +20,7 @@ export interface WorkdirWorld {
   summary?: RepoSummary;
   /** diff.file answers by path. */
   fileDiffs?: Record<string, FileDiff>;
-  /** Per op name: a body (sent as the op result), a Response, or a function of the params (and the target). */
+  /** Per op name: a body (sent as the op result), a Response, or a function of the params (and the target); a function may return a promise of either. */
   answers?: Record<string, unknown>;
 }
 
@@ -36,7 +36,8 @@ export function workdirWorld(w: WorkdirWorld = {}) {
     const params = body.params ?? {};
     const a = w.answers?.[name];
     const v = a === undefined ? fallback(params) : typeof a === 'function' ? (a as (p: unknown, target: unknown) => unknown)(params, body.target) : a;
-    return v instanceof Response ? v : { ok: true, result: v };
+    // An answer may be a promise (a request held until the test settles it).
+    return Promise.resolve(v).then((x) => (x instanceof Response ? x : { ok: true, result: x }));
   };
   const routes: Record<string, unknown> = {
     'GET api/activity': { entries: [], runs: [] },
@@ -67,6 +68,11 @@ export function workdirWorld(w: WorkdirWorld = {}) {
     })),
     'POST api/ops/commit.template': op('commit.template', () => ({ path: w.template ? '/t' : null, draft: w.template ?? null, problem: null })),
     'POST api/ops/commit.headMessage': op('commit.headMessage', () => ({ oid: 'a'.repeat(40), ...(w.head ?? { summary: 'HEAD summary', description: 'HEAD body' }) })),
+    // Ignore-whitespace selections: mapped onto themselves with no lines unless answered.
+    'POST api/ops/stage.mapLines': op('stage.mapLines', (p) => {
+      const { action: _a, ...request } = p;
+      return { request, lines: [] };
+    }),
     'POST api/ops/conflict.read': op('conflict.read', () => { throw new Error('no conflict.read stubbed'); }),
     // The remotes card's reads (push after commit): no remote unless answered.
     'POST api/ops/remote.list': op('remote.list', () => ({ remotes: [] })),

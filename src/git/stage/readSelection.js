@@ -1,5 +1,5 @@
 import { DIFF_LIMITS } from '../diff/limits.js';
-import { contextArg, DIFF_CONFIG, DIFF_FLAGS, parseContext } from '../diff/source.js';
+import { contextArg, DIFF_CONFIG, DIFF_FLAGS, parseContext, WHITESPACE_FLAGS } from '../diff/source.js';
 import { bad, paramsObject } from '../params.js';
 import { assertPath } from '../validate.js';
 import { buildSelectionPatch } from './selection.js';
@@ -44,17 +44,28 @@ export function selectionParams(raw, op) {
  */
 export const APPLY_MIN_CONTEXT = 3;
 
+/** The context a selection made at `context` is built and applied with: at least APPLY_MIN_CONTEXT. */
+export const applyContextFor = (context) => (context === 'full' ? 'full' : Math.max(context, APPLY_MIN_CONTEXT));
+
 /**
- * The patch bytes for selection `p` (selectionParams) over the file's diff `revs` (the argv between the flags and `--`:
- * [] = index → worktree), built for `direction` ('forward' applies to the old side, 'reverse' with `-R` to the new).
+ * One file's diff `revs` (the argv between the flags and `--`: [] = index → worktree) at `context`, decoded as latin1
+ * (one character per byte, so a patch rebuilt from it is byte-exact). `whitespace` is a WHITESPACE_FLAGS key.
+ */
+export async function readFileDiffText(git, path, { revs = [], context, whitespace = 'none' }) {
+  const r = await git([...DIFF_CONFIG, 'diff', ...DIFF_FLAGS, ...WHITESPACE_FLAGS[whitespace], contextArg(context), ...revs, '--', path], { maxOutputBytes: DIFF_LIMITS.fileMaxOutputBytes });
+  return r.stdout.toString('latin1');
+}
+
+/**
+ * The patch bytes for selection `p` (selectionParams) over the file's diff `revs` (readFileDiffText), built for
+ * `direction` ('forward' applies to the old side, 'reverse' with `-R` to the new).
  * STALE_DIFF / SELECTION_UNSUPPORTED from buildSelectionPatch.
  */
 export async function readSelectionPatch(git, p, { revs = [], direction }) {
   // Whitespace is never ignored here: the hunks must be the file's real changes.
-  const read = (context) => git([...DIFF_CONFIG, 'diff', ...DIFF_FLAGS, contextArg(context), ...revs, '--', p.path], { maxOutputBytes: DIFF_LIMITS.fileMaxOutputBytes })
-    .then((r) => r.stdout.toString('latin1'));
+  const read = (context) => readFileDiffText(git, p.path, { revs, context });
   // The request is checked against the diff at its own context; the patch is built from one with enough context.
   const shown = await read(p.context);
-  const applyContext = p.context === 'full' ? 'full' : Math.max(p.context, APPLY_MIN_CONTEXT);
+  const applyContext = applyContextFor(p.context);
   return Buffer.from(buildSelectionPatch(shown, p.hunks, direction, applyContext === p.context ? shown : await read(applyContext)), 'latin1');
 }

@@ -100,6 +100,12 @@ function SaveContent({ dialog }: { dialog: SaveDialog }) {
         </DialogDescription>
       </DialogHeader>
       <Input aria-label="Stash message" placeholder="Message (optional)" value={message} onChange={(e) => setMessage(e.target.value)} autoFocus />
+      {preset.mode === 'lines' && !!preset.hidden?.length && (
+        <div role="note" className="flex flex-col gap-1.5 rounded-md border border-warning/60 bg-warning/10 p-2 text-sm">
+          <p>Includes {preset.hidden.length} whitespace {preset.hidden.length === 1 ? 'change' : 'changes'} hidden by Ignore whitespace</p>
+          <pre aria-label="Hidden whitespace changes" className="max-h-32 overflow-auto rounded border bg-muted/40 p-1.5 font-mono text-xs whitespace-pre">{preset.hidden.map((l) => clip(l)).join('\n')}</pre>
+        </div>
+      )}
       {preset.mode !== 'lines' && (
         <>
           <div role="radiogroup" aria-label="What to stash" className="flex flex-wrap gap-4 text-sm">

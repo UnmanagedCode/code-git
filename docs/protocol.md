@@ -117,6 +117,7 @@ Every diff op takes a `source` (`parseSource`, `resolveSource` and `pairArgs` in
 
 - `params`: `{source, whitespace?}`.
 - Runs `git diff … --raw --numstat -z --no-abbrev <pair> --`, capped at `DIFF_LIMITS.listMaxOutputBytes` (`src/git/diff/limits.js`); for an index → worktree pair also `git ls-files --others --exclude-standard -z`.
+- Each raw record is joined to its own numstat record by path, compared as bytes (`parseRawNumstat`); paths are decoded as UTF-8 (invalid bytes replaced) only after the join. With `whitespace` other than `none`, git keeps a file whose only change is whitespace in `--raw` but leaves it out of `--numstat`: it is left out of `files` (no counts are invented). A whitespace-only rename stays, with git's counts.
 - `result`: `Resolved` + `files: DiffFile[]`, in git's order, untracked files last:
 
 | `DiffFile` field | Meaning |
@@ -162,7 +163,7 @@ LfsPointer { oid /* sha256 hex */, size }
 | `lfs` | a side whose single hunk starts at line 1 and is a Git LFS spec-v1 pointer; null for binary and gitlinks |
 | `noNewline` | git printed `\ No newline at end of file` after the line |
 
-- A caller that rebuilds a patch from `FileDiff` (staging a hunk or line) must request `whitespace: 'none'`: with whitespace ignored the hunks are not the file's real changes.
+- A caller that rebuilds a patch from `FileDiff` (staging a hunk or line) must request `whitespace: 'none'`, or map a selection made with `whitespace: 'all'` through [`stage.mapLines`](#stagemaplines-read-cancellable): with whitespace ignored the hunks are not the file's real changes.
 
 ### `diff.patch` (read, cancellable)
 
@@ -291,6 +292,27 @@ Every apply adds `--whitespace=nowarn --no-ignore-whitespace` (overriding `apply
 6. `git apply` checks the context. A change between the re-read and the apply fails the apply: 422 `GIT_FAILED` with git's stderr ("patch does not apply"), nothing written. Each command takes the project lock; the op as a whole is not atomic.
 
 - `result`: `{path}`; `discardLines` also returns `{patchB64}`, the exact patch applied with `-R`. Applying it forward (`git apply`) restores the discarded lines.
+
+### `stage.mapLines` (read, cancellable)
+
+A selection made on a file's Ignore-whitespace diff (`diff.file` with `whitespace: 'all'`), as the request the write ops take. The write ops never take a `-w` selection (a `whitespace` key is `BAD_PARAMS`); the UI maps first, then sends `result.request` unchanged. Op: `mapSelection` in `src/git/ops/stage.js`; the pure mapping: `mapIgnoreWhitespace` / `withNewlineBlock` in `src/git/stage/wsMap.js`.
+
+- `params`: `{action, path, context?, hunks}`. `action`: `'stage'`, `'unstage'`, `'discard'` or `'stash'` (the write op it is for); the rest is the Stage selection request (`selectionParams`), made on the `-w` diff at `context`. Any other key, or another `action` → 400 `BAD_PARAMS`.
+- **Sides:** `unstage` reads HEAD → index (`--cached --end-of-options <HEAD oid>`; unborn HEAD → 409 `PARTIAL_UNSUPPORTED`), the others index → worktree — the Stage selection table's (`LINE_ACTIONS`); `stash` as `stash.pushLines`.
+- **Steps:**
+  1. `assertWorktree` (409 `BARE_REPO`).
+  2. Read the `-w` diff and the real diff (`readFileDiffText`, `src/git/stage/readSelection.js`: `DIFF_CONFIG`, `DIFF_FLAGS`, `-U<context>`, latin1), and the real diff at `max(context, APPLY_MIN_CONTEXT)` when that differs.
+  3. Check the request against the `-w` diff (409 `PARTIAL_UNSUPPORTED`, `STALE_DIFF`, as Stage selection steps 2–3) and the real diff's header.
+  4. **Runs.** Within one `-w` hunk, a run is a stretch from a selected change line to another with no unselected change line between them; the context lines inside belong to it. A run never crosses a `-w` hunk's end.
+  5. **Spans.** Per run, the old span is `[min, max]` of `oldNo` over its removed and context lines, the new span `[min, max]` of `newNo` over its added and context lines. Both diffs number the same two files, so numbers are compared; `-w`'s pairing of −/+ lines is never used.
+  6. **Consistency:** a selected `-w` change line whose number the real diff also shows on that side must have the same bytes there, else 409 `STALE_DIFF` (the file changed between the reads).
+  7. **Mapped lines:** every real change line whose number lies in a span of its own side (a `-` in an old span, a `+` in a new span). None → 409 `SELECTION_UNSUPPORTED`.
+  8. **Validate:** build every patch the write op builds (`buildSelectionPatch`: stage forward; unstage, discard reverse; stash both). On `SELECTION_UNSUPPORTED` (the end-of-file newline rule), add the hidden change lines of the real change block (a maximal −/+ run) that holds a `\ No newline` line, and build once more; never a line `-w` showed. A second refusal is returned.
+- `result`: `{request: {path, context, hunks: [{header, lines: [{index, text}]}]}, lines: [{kind: 'add'|'del', no, text, noNewline, hidden}]}`.
+  - `request` addresses the real diff at `context` (headers and texts as `diff.file` decodes them): what `stage.stageLines` / `unstageLines` / `discardLines` take, and `stash.pushLines` with `message?` added.
+  - `lines`: the real change lines `request` names, in file order; `no` is the line's number on its own side; `hidden` = the `-w` diff did not show that side's number as a change.
+- Writes nothing. A file changed between the map and the write fails the write: `STALE_DIFF`, or `GIT_FAILED` from `git apply`'s context check.
+- Refusals: 400 `BAD_PARAMS`, `BAD_PATH`; 409 `BARE_REPO`, `PARTIAL_UNSUPPORTED`, `STALE_DIFF`, `SELECTION_UNSUPPORTED`; 422 `OUTPUT_TOO_LARGE`.
 
 ### `commit.create` (write)
 
@@ -609,7 +631,7 @@ Source: `HTTP_STATUS` in `src/refusals.js`.
 | `DIFF_NOT_CONTIGUOUS` | 409 | A multi-selection the multi-select rule cannot diff |
 | `CONFLICTED` | 409 | A path to discard has a merge conflict; or the index has unmerged paths where an op needs none (a stash save or apply; a start with nothing in progress; `head.continue`); `files` where listed |
 | `PARTIAL_UNSUPPORTED` | 409 | Hunk or line staging asked of a file that is not a plain modification |
-| `SELECTION_UNSUPPORTED` | 409 | A line selection git cannot apply as one patch (an end-of-file newline change left out) |
+| `SELECTION_UNSUPPORTED` | 409 | A line selection git cannot apply as one patch (an end-of-file newline change left out), or an Ignore-whitespace selection that maps to no change in the real diff (`stage.mapLines`) |
 | `STALE_DIFF` | 409 | The selected hunk or lines no longer match the file's diff |
 | `NOTHING_TO_COMMIT` | 409 | Nothing staged and no merge in progress; or a `head.continue` git refused because it would commit nothing (the operation stays); `stderr` |
 | `NO_HEAD` | 409 | The op needs a commit and HEAD is unborn |

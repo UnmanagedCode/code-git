@@ -5,15 +5,26 @@ const RAW_META_RE = /^:(\d{6}) (\d{6}) ([0-9a-f]+) ([0-9a-f]+) ([A-Z])(\d*)$/;
 const NUMSTAT_RE = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/;
 const ZERO_OID_RE = /^0+$/;
 const GITLINK = '160000';
+const utf8 = new TextDecoder('utf-8', { fatal: false });
+/** A latin1 string (one character per byte) as the UI is shown it: its bytes decoded as UTF-8, invalid bytes replaced. */
+export const asShown = (s) => utf8.decode(Buffer.from(s, 'latin1'));
 
 /**
- * `git diff --raw --numstat -z --no-abbrev` → DiffFile[] (without `oversized`, which the op adds). All raw records come
- * first, then the numstat records in the same order: the n-th numstat record belongs to the n-th raw record.
- * An index → worktree diff lists an unmerged path twice (a `U` record, then an `M` one); only the `U` entry is kept.
- * (`--cached` lists it once as `U`; a tree → worktree diff once as `M`.)
+ * `git diff --raw --numstat -z --no-abbrev` stdout (bytes) → DiffFile[] (without `oversized`, which the op adds). All raw
+ * records come first, then the numstat records; each raw record takes the next numstat record with its own path (a
+ * rename or copy: both paths). Paths are compared as bytes (decoded latin1) and decoded as UTF-8 only for the result:
+ * two paths differing only in invalid bytes would otherwise read the same. An index → worktree diff lists an unmerged
+ * path twice (a `U` record, then an `M` one); only the `U` entry is kept. (`--cached` lists it once as `U`; a tree →
+ * worktree diff once as `M`.)
+ * `dropUnstated`: under a whitespace flag git keeps a file whose only change is whitespace in --raw but leaves it out
+ * of --numstat; such a record is dropped (no change to show). Otherwise a raw record without counts is an error, and so,
+ * always, is a numstat record without a raw one.
  */
-export function parseRawNumstat(out) {
-  const f = out.split('\0');
+/** A join key as shown in an error: each path decoded, a rename's two joined by an arrow. */
+const shownKey = (key) => key.split('\0').map(asShown).join(' → ');
+
+export function parseRawNumstat(bytes, { dropUnstated = false } = {}) {
+  const f = bytes.toString('latin1').split('\0');
   if (f.at(-1) === '') f.pop();
   let i = 0;
   const raw = [];
@@ -25,6 +36,7 @@ export function parseRawNumstat(out) {
     if (p1 === undefined || (paired && p2 === undefined)) throw new Error('parseRawNumstat: truncated raw record');
     i += paired ? 3 : 2;
     raw.push({
+      key: paired ? `${p1}\0${p2}` : p1,
       path: paired ? p2 : p1, oldPath: paired ? p1 : null, status,
       similarity: paired && score !== '' ? Number(score) : null,
       oldMode: m1 === '000000' ? null : m1, newMode: m2 === '000000' ? null : m2,
@@ -32,22 +44,33 @@ export function parseRawNumstat(out) {
       submodule: m1 === GITLINK || m2 === GITLINK,
     });
   }
-  const stats = [];
+  /** Path key → its numstat records, in order. */
+  const stats = new Map();
   while (i < f.length) {
     const m = NUMSTAT_RE.exec(f[i]);
     if (!m) throw new Error('parseRawNumstat: malformed numstat record');
     // A rename's numstat record has an empty path field followed by the old and new paths.
-    i += m[3] === '' ? 3 : 1;
+    let key = m[3];
+    if (key === '') {
+      if (f[i + 2] === undefined) throw new Error('parseRawNumstat: truncated numstat record');
+      key = `${f[i + 1]}\0${f[i + 2]}`;
+      i += 3;
+    } else i += 1;
     const binary = m[1] === '-' && m[2] === '-';
-    stats.push({ binary, added: binary ? null : Number(m[1]), deleted: binary ? null : Number(m[2]) });
+    stats.set(key, [...(stats.get(key) ?? []), { binary, added: binary ? null : Number(m[1]), deleted: binary ? null : Number(m[2]) }]);
   }
-  if (stats.length !== raw.length) throw new Error(`parseRawNumstat: ${raw.length} raw records but ${stats.length} numstat records`);
-  const unmerged = new Set(raw.filter((r) => r.status === 'U').map((r) => r.path));
-  return raw
-    .map((r, n) => ({ ...r, ...stats[n] }))
+  const joined = [];
+  for (const r of raw) {
+    const s = stats.get(r.key)?.shift();
+    if (s) joined.push({ ...r, ...s });
+    else if (!dropUnstated) throw new Error(`parseRawNumstat: no numstat record for ${shownKey(r.key)}`);
+  }
+  for (const [key, left] of stats) if (left.length) throw new Error(`parseRawNumstat: numstat record for ${shownKey(key)} has no raw record`);
+  const unmerged = new Set(joined.filter((r) => r.status === 'U').map((r) => r.path));
+  return joined
     .filter((r) => r.status === 'U' || !unmerged.has(r.path))
     .map(({ path, oldPath, status, similarity, added, deleted, binary, submodule, oldMode, newMode, oldOid, newOid }) => (
-      { path, oldPath, status, similarity, added, deleted, binary, submodule, oldMode, newMode, oldOid, newOid }
+      { path: asShown(path), oldPath: oldPath === null ? null : asShown(oldPath), status, similarity, added, deleted, binary, submodule, oldMode, newMode, oldOid, newOid }
     ));
 }
 

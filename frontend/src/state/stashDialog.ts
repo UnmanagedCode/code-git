@@ -6,7 +6,8 @@ import type { Tab } from './tabs';
 // The one open stash dialog (save, rename, create branch), rendered by <StashDialogHost/>.
 
 export type SaveMode = 'all' | 'files' | 'staged';
-export type SavePreset = { mode: SaveMode; paths?: string[] } | { mode: 'lines'; request: SelectionRequest; count: number };
+/** `lines`: `count` real lines; `hidden`, the preview of those Ignore whitespace hid (features/staging/whitespace.ts). */
+export type SavePreset = { mode: SaveMode; paths?: string[] } | { mode: 'lines'; request: SelectionRequest; count: number; hidden?: string[] };
 export type StashDialog =
   | { kind: 'save'; tab: Tab; preset: SavePreset }
   | { kind: 'rename'; tab: Tab; stash: Stash }

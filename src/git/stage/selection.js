@@ -1,5 +1,5 @@
 import { Refusal } from '../../refusals.js';
-import { parseFilePatch } from '../parse/diff.js';
+import { asShown, parseFilePatch } from '../parse/diff.js';
 
 // Builds the patch that stages, unstages or discards a selection of one file's lines (docs/protocol.md → Stage
 // selection). Pure: the op reads the diff and applies the result. The diff is a latin1 string (one character per byte),
@@ -7,16 +7,14 @@ import { parseFilePatch } from '../parse/diff.js';
 
 const HUNK_RE = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/;
 const NO_NEWLINE = '\\ No newline at end of file';
-const utf8 = new TextDecoder('utf-8', { fatal: false });
-/** A latin1 string as the UI saw it: its bytes decoded as UTF-8, invalid bytes replaced. */
-export const asShown = (s) => utf8.decode(Buffer.from(s, 'latin1'));
+export { asShown };
 
 /** Header lines that make a file whole-file only: added, deleted, renamed, copied, conflicted, binary. */
 const WHOLE_FILE = ['new file mode ', 'deleted file mode ', 'rename from ', 'copy from ', 'diff --cc ', 'diff --combined ', 'Binary files ', 'GIT binary patch'];
 const GITLINK = '160000';
 
 /** The lines before the first hunk; refuses PARTIAL_UNSUPPORTED for a file only whole-file actions can handle. */
-function fileHeader(text) {
+export function fileHeader(text) {
   const ls = text.split('\n');
   const end = ls.findIndex((l) => HUNK_RE.test(l));
   const header = end === -1 ? ls.filter((l) => l !== '') : ls.slice(0, end);
@@ -27,12 +25,12 @@ function fileHeader(text) {
   return header;
 }
 
-const stale = (why) => new Refusal('STALE_DIFF', `the file changed since its diff was shown (${why}): reload it and select again`);
+export const stale = (why) => new Refusal('STALE_DIFF', `the file changed since its diff was shown (${why}): reload it and select again`);
 /** A change line's identity across diffs of one file pair at any context: its kind and its line number on its side. */
-const changeKey = (l) => (l.kind === 'del' ? `-${l.oldNo}` : `+${l.newNo}`);
+export const changeKey = (l) => (l.kind === 'del' ? `-${l.oldNo}` : `+${l.newNo}`);
 
-/** The selected change lines of the shown diff, or STALE_DIFF when the request does not match it. */
-function locate(hunks, request) {
+/** The selected change lines of the shown diff as `{line, hunk, index}` (indices into `hunks`), or STALE_DIFF when the request does not match it. */
+export function locate(hunks, request) {
   const selected = [];
   for (const rh of request) {
     const hi = hunks.findIndex((h) => asShown(h.header) === rh.header);
@@ -44,7 +42,7 @@ function locate(hunks, request) {
       if (!l) throw stale(`line ${index} of ${rh.header} is gone`);
       if (l.kind === 'context') throw stale(`line ${index} of ${rh.header} is not a change`);
       if (asShown(l.text) !== text) throw stale(`line ${index} of ${rh.header} differs`);
-      selected.push(l);
+      selected.push({ line: l, hunk: hi, index });
     }
   }
   return selected;
@@ -82,7 +80,7 @@ export function buildSelectionPatch(text, request, direction, applyText = text) 
   fileHeader(text);
   const shown = parseFilePatch(text).hunks;
   if (!shown.length) throw new Refusal('PARTIAL_UNSUPPORTED', 'the file has no text hunks: use the whole-file action');
-  const lines = locate(shown, request);
+  const lines = locate(shown, request).map((s) => s.line);
   const header = fileHeader(applyText).filter((l) => l.startsWith('diff --git ') || l.startsWith('--- ') || l.startsWith('+++ '));
   const { hunks } = parseFilePatch(applyText);
   const selected = mapOnto(hunks, lines);
