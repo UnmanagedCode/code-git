@@ -223,3 +223,20 @@ test('stage.mapLines BAD_PARAMS: unknown action, a whitespace key, missing hunks
     { action: 'stage', path: 'f.txt' },
   ]) await assert.rejects(w.op('stage.mapLines', p), refused('BAD_PARAMS'), JSON.stringify(p));
 });
+
+// Invariant: mapLines' result.lines[].text (what the hidden-line previews render) is decoded as the UI shows the diff
+// (UTF-8, invalid bytes as U+FFFD), like result.request's texts; and the mapped request still stages the exact bytes.
+test('mapLines decodes lines[].text as the diff is shown: UTF-8 characters kept, invalid bytes replaced', async (t) => {
+  const bytes = (...parts) => Buffer.concat(parts.map((p) => (typeof p === 'number' ? Buffer.from([p]) : Buffer.from(p, 'utf8'))));
+  const base = bytes('a\n', 'café\n', 'x', 0xff, '\n', 'z\n');
+  const edited = bytes('A\n', '  café\n', '\tx', 0xff, '\n', 'Z\n');
+  const w = await world(t, { 'f.txt': base });
+  w.repo.write('f.txt', edited);
+  const m = await viaMap(w, 'stage', (fd) => hunksReq(fd));
+  assert.deepEqual(m.lines.map((l) => [tag(l), l.text, l.hidden]), [
+    ['-1', 'a', false], ['-2', 'café', true], ['-3', 'x�', true], ['-4', 'z', false],
+    ['+1', 'A', false], ['+2', '  café', true], ['+3', '\tx�', true], ['+4', 'Z', false],
+  ]);
+  assert.deepEqual(m.request.hunks.flatMap((h) => h.lines.map((l) => l.text)), m.lines.map((l) => l.text));
+  assert.deepEqual(w.indexBlob('f.txt'), edited);
+});

@@ -20,7 +20,7 @@ export interface WorkdirWorld {
   summary?: RepoSummary;
   /** diff.file answers by path. */
   fileDiffs?: Record<string, FileDiff>;
-  /** Per op name: a body (sent as the op result), a Response, or a function of the params (and the target). */
+  /** Per op name: a body (sent as the op result), a Response, or a function of the params (and the target); a function may return a promise of either. */
   answers?: Record<string, unknown>;
 }
 
@@ -36,7 +36,8 @@ export function workdirWorld(w: WorkdirWorld = {}) {
     const params = body.params ?? {};
     const a = w.answers?.[name];
     const v = a === undefined ? fallback(params) : typeof a === 'function' ? (a as (p: unknown, target: unknown) => unknown)(params, body.target) : a;
-    return v instanceof Response ? v : { ok: true, result: v };
+    // An answer may be a promise (a request held until the test settles it).
+    return Promise.resolve(v).then((x) => (x instanceof Response ? x : { ok: true, result: x }));
   };
   const routes: Record<string, unknown> = {
     'GET api/activity': { entries: [], runs: [] },

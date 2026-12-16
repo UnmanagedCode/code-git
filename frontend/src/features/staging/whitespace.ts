@@ -1,5 +1,6 @@
 import type { FileDiff, Whitespace } from '@/features/diff/api';
 import { mapLines, type LineSelection, type MapAction, type MappedLine, type MappedSelection } from '@/features/workdir/api';
+import { DISPLAY_MAX } from '@/lib/clip';
 import type { Target } from '@/lib/endpoints';
 import { selectedLines } from './selection';
 
@@ -18,13 +19,48 @@ export async function mapIfIgnored(t: Target, action: MapAction, fd: FileDiff, c
 
 const mark = (l: MappedLine) => (l.kind === 'del' ? '-' : '+');
 
+/** Every character `-w` ignores inside a line (git's whitespace set but `\n`, which ends the line), as a visible glyph. */
+const GLYPHS: Record<string, string> = { ' ': '·', '\t': '→', '\r': '␍', '\f': '␌', '\v': '␋' };
+/** `s` with its whitespace made visible; one glyph per character, so indices are kept. */
+const visibleWhitespace = (s: string): string => s.replace(/[ \t\r\f\v]/g, (c) => GLYPHS[c]);
+const NO_NEWLINE = '  (no newline at end of file)';
+
+/** Where `a` first differs from `b`; `a`'s end when there is no `b` (an unpaired line: its tail matters). */
+function firstDifference(a: string, b: string | undefined): number {
+  if (b === undefined) return a.length;
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  return i;
+}
+
+/** `s` cut to at most `room` characters around index `at`, with an ellipsis on each cut side, never splitting a surrogate pair. */
+function windowAround(s: string, at: number, room: number): string {
+  if (s.length <= room) return s;
+  const width = room - 2;
+  let start = Math.max(0, Math.min(at - Math.floor(width / 2), s.length - width));
+  let end = start + width;
+  if (start > 0 && /[\uDC00-\uDFFF]/.test(s[start])) start++;
+  if (end < s.length && /[\uD800-\uDBFF]/.test(s[end - 1])) end--;
+  return `${start > 0 ? '…' : ''}${s.slice(start, end)}${end < s.length ? '…' : ''}`;
+}
+
 /**
- * A line as a preview shows it: `-text` / `+text`. A hidden line differs from its pair in whitespace only, so its spaces
- * show as `·`, its tabs as `→`, and a missing final newline is said.
+ * `lines` as a preview shows them: `-text` / `+text`. A hidden line differs from its pair in whitespace only, so its
+ * whitespace is made visible (visibleWhitespace), a missing final newline is said, and a line too long to show whole is
+ * cut to a window around where it differs from its pair (the k-th hidden removed line pairs with the k-th hidden added
+ * one; an unpaired one shows its tail), so the difference stays on screen. Every line fits DISPLAY_MAX.
  */
-export function previewLine(l: MappedLine): string {
-  if (!l.hidden) return `${mark(l)}${l.text}`;
-  return `${mark(l)}${l.text.replaceAll(' ', '·').replaceAll('\t', '→')}${l.noNewline ? '  (no newline at end of file)' : ''}`;
+export function previewLines(lines: MappedLine[]): string[] {
+  const dels = lines.filter((l) => l.hidden && l.kind === 'del');
+  const adds = lines.filter((l) => l.hidden && l.kind === 'add');
+  const pairOf = new Map<MappedLine, MappedLine>();
+  dels.forEach((d, i) => { if (adds[i]) { pairOf.set(d, adds[i]); pairOf.set(adds[i], d); } });
+  return lines.map((l) => {
+    if (!l.hidden) return `${mark(l)}${l.text}`;
+    const tail = l.noNewline ? NO_NEWLINE : '';
+    const text = visibleWhitespace(l.text);
+    return `${mark(l)}${windowAround(text, firstDifference(l.text, pairOf.get(l)?.text), DISPLAY_MAX - 1 - tail.length)}${tail}`;
+  });
 }
 
 export const hiddenLines = (m: MappedSelection): MappedLine[] => m.lines.filter((l) => l.hidden);

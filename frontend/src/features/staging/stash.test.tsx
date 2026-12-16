@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import { afterEach, expect, test } from 'vitest';
 import { openDiff } from '@/features/diff/openDiff';
 import { Shell } from '@/shell/Shell';
-import { setPrefs } from '@/state/diff';
+import { setPrefs, setSelection } from '@/state/diff';
 import { lineSelectionStore } from '@/state/lineSelection';
 import { dispatchTabs, tabKey } from '@/state/tabs';
 import { dfile, fdiff, hunk } from '@/test/diffFixtures';
@@ -109,6 +109,46 @@ test.each([true, false])('Ignore whitespace (hidden lines: %s): Stash hunk… ma
   await userEvent.type(within(d).getByRole('textbox', { name: 'Stash message' }), 'ws');
   await userEvent.click(within(d).getByRole('button', { name: 'Stash' }));
   await waitFor(() => expect(w.posts('stash.pushLines')).toEqual([{ ...mapped(hidden).request, message: 'ws' }]));
+});
+
+function held<T>() {
+  let resolve!: (v: T) => void;
+  const promise = new Promise<T>((r) => { resolve = r; });
+  return { promise, resolve };
+}
+const flush = () => act(() => new Promise<void>((r) => { setTimeout(r, 20); }));
+const N = dfile({ path: 'src/b.ts' });
+
+// Invariant: a stash mapping that comes back late never retargets a stash dialog opened meanwhile, and opens none after
+// the view moved to another file.
+test('a late stash mapping leaves a stash dialog opened meanwhile as it is', async () => {
+  const m = held<unknown>();
+  const w = await show('unstaged', { unstaged: [M], staged: [], answers: { 'stash.pushLines': { oid: 'c'.repeat(40), selector: 'stash@{0}' }, 'stage.mapLines': () => m.promise } });
+  act(() => setPrefs({ ignoreWhitespace: true }));
+  await waitFor(() => expect(within(diff()).getAllByRole('button', { name: 'Stash hunk…' })).toHaveLength(2));
+  await userEvent.click(within(diff()).getAllByRole('button', { name: 'Stash hunk…' })[1]);
+  await waitFor(() => expect(w.posts('stage.mapLines')).toHaveLength(1));
+  await userEvent.click(screen.getByRole('button', { name: 'Stash changes…' }));
+  const d = await screen.findByRole('dialog', { name: 'Stash changes' });
+  m.resolve(mapped(true));
+  await flush();
+  expect(within(d).getByRole('radiogroup', { name: 'What to stash' })).toBeTruthy();
+  expect(within(d).queryByRole('note')).toBeNull();
+  expect(screen.getAllByRole('dialog')).toHaveLength(1);
+});
+
+test('a stash mapping that comes back after a file switch opens no dialog', async () => {
+  const m = held<unknown>();
+  const w = await show('unstaged', { unstaged: [M, N], staged: [], fileDiffs: { [M.path]: FD, [N.path]: FD }, answers: { 'stage.mapLines': () => m.promise } });
+  act(() => setPrefs({ ignoreWhitespace: true }));
+  await waitFor(() => expect(within(diff()).getAllByRole('button', { name: 'Stash hunk…' })).toHaveLength(2));
+  await userEvent.click(within(diff()).getAllByRole('button', { name: 'Stash hunk…' })[1]);
+  await waitFor(() => expect(w.posts('stage.mapLines')).toHaveLength(1));
+  act(() => setSelection(APP, [N.path], N.path));
+  await waitFor(() => expect(within(diff()).getByLabelText('Viewed file').textContent).toContain(N.path));
+  m.resolve(mapped(true));
+  await flush();
+  expect(screen.queryByRole('dialog')).toBeNull();
 });
 
 test('the Changes panel\'s "Stash changes…" is disabled with no changes', async () => {

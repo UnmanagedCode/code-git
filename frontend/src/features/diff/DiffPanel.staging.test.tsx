@@ -2,7 +2,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, test } from 'vitest';
 import { Shell } from '@/shell/Shell';
-import { setPrefs } from '@/state/diff';
+import { setPrefs, setSelection } from '@/state/diff';
 import { dispatchTabs } from '@/state/tabs';
 import { dfile, fdiff, filesResult, hunk, OID } from '@/test/diffFixtures';
 import { json } from '@/test/fixtures';
@@ -188,6 +188,7 @@ test('Ignore whitespace: hidden lines ask first, listing them with visible white
   expect(w.posts('stage.stageLines')).toEqual([]);
   await userEvent.click(within(diff()).getAllByRole('button', { name: 'Stage hunk' })[0]);
   d = await screen.findByRole('dialog');
+  expect(within(d).getByRole('heading').textContent).toContain('src/a.ts');
   await userEvent.click(within(d).getByRole('button', { name: 'Stage with whitespace' }));
   await waitFor(() => expect(w.posts('stage.stageLines')).toEqual([mapped(true).request]));
 });
@@ -224,6 +225,74 @@ test('Ignore whitespace: a stage.mapLines refusal is shown in the diff header an
   await userEvent.click(within(diff()).getAllByRole('button', { name: 'Stage hunk' })[0]);
   expect((await within(diff()).findByRole('alert')).textContent).toBe('Could not stage the selection: the file changed since its diff was shown');
   expect(w.posts('stage.stageLines')).toEqual([]);
+});
+
+const N = dfile({ path: 'src/b.ts' });
+function held<T>() {
+  let resolve!: (v: T) => void;
+  const promise = new Promise<T>((r) => { resolve = r; });
+  return { promise, resolve };
+}
+/** Lets a settled request's continuations run (fetch, JSON, the action's checks). */
+const flush = () => act(() => new Promise<void>((r) => { setTimeout(r, 20); }));
+const view = async (path: string) => {
+  act(() => setSelection(APP, [path], path));
+  await waitFor(() => expect(within(diff()).getByLabelText('Viewed file').textContent).toContain(path));
+  await waitFor(() => expect(toggles()).toHaveLength(4));
+};
+async function showTwo(answers: WorkdirWorld['answers']) {
+  const w = await show({ kind: 'unstaged' }, M, { unstaged: [M, N], staged: [], fileDiffs: { [M.path]: FD, [N.path]: FD }, answers });
+  act(() => setPrefs({ ignoreWhitespace: true }));
+  await waitFor(() => expect(within(diff()).getAllByRole('button', { name: 'Stage hunk' })).toHaveLength(2));
+  return w;
+}
+
+// Invariant: a mapping that comes back after the view moved on (another file, Ignore whitespace flipped) opens no
+// confirmation and writes nothing.
+test.each([
+  ['another file is viewed', () => view(N.path)],
+  ['Ignore whitespace is turned off', async () => { act(() => setPrefs({ ignoreWhitespace: false })); await rendered(); }],
+])('a stale mapping (%s) opens no confirmation and writes nothing', async (_n, move) => {
+  const m = held<unknown>();
+  const w = await showTwo({ 'stage.mapLines': () => m.promise });
+  await userEvent.click(within(diff()).getAllByRole('button', { name: 'Stage hunk' })[0]);
+  await waitFor(() => expect(w.posts('stage.mapLines')).toHaveLength(1));
+  await move();
+  m.resolve(mapped(true));
+  await flush();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(w.posts('stage.stageLines')).toEqual([]);
+});
+
+// Invariant: a pending action keeps busy only the file it was started on: another file's buttons stay usable, and
+// back on the first file the result still applies.
+test('a pending mapping blocks only its own file\'s buttons', async () => {
+  const m = held<unknown>();
+  const w = await showTwo({ 'stage.mapLines': () => m.promise });
+  await userEvent.click(within(diff()).getAllByRole('button', { name: 'Stage hunk' })[0]);
+  await waitFor(() => expect(within(diff()).getAllByRole('button', { name: 'Stage hunk' })[0].hasAttribute('disabled')).toBe(true));
+  await view(N.path);
+  expect(within(diff()).getAllByRole('button', { name: 'Stage hunk' }).map((b) => b.hasAttribute('disabled'))).toEqual([false, false]);
+  await view(M.path);
+  expect(within(diff()).getAllByRole('button', { name: 'Stage hunk' })[0].hasAttribute('disabled')).toBe(true);
+  m.resolve(mapped(false));
+  await waitFor(() => expect(w.posts('stage.stageLines')).toEqual([mapped(false).request]));
+});
+
+// Invariant: a mapping that comes back after a file switch neither writes nor clears the selection the user made on
+// the newly viewed file (a write's list reload would drop it too).
+test('a stale mapping keeps the newer selection on the other file', async () => {
+  const m = held<unknown>();
+  const w = await showTwo({ 'stage.mapLines': () => m.promise });
+  await userEvent.click(within(diff()).getAllByRole('button', { name: 'Stage hunk' })[0]);
+  await waitFor(() => expect(w.posts('stage.mapLines')).toHaveLength(1));
+  await view(N.path);
+  await userEvent.click(btn('Select added line 2'));
+  m.resolve(mapped(false));
+  await flush();
+  expect(w.posts('stage.stageLines')).toEqual([]);
+  expect(btn('Select added line 2').getAttribute('aria-pressed')).toBe('true');
+  expect(within(diff()).getByRole('toolbar', { name: 'Line selection' }).textContent).toContain('1 line selected');
 });
 
 // Invariant: a line selection belongs to the diff it was made on: a layout flip (same request) keeps it, a scope flip
