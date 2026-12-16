@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { cn } from '@/lib/utils';
 import { setCssPx } from '@/lib/cssVars';
 import { clampHeader, DETAILS_HEADER, useDetailsHeader } from '@/state/detailsHeader';
 import { FileViewToggle } from '@/features/diff/FileList';
@@ -19,7 +20,7 @@ export function DetailsFrame({ label, header, inDialog, available, notes, count,
   return (
     <>
       {/* The user's height, never the content's, scrolling on its own: a long message never pushes the files out of the panel. */}
-      <section ref={ref} aria-label={label} className="flex h-(--details-header) shrink-0 flex-col gap-3 overflow-y-auto border-b p-3">
+      <section ref={ref} aria-label={label} className={cn('flex h-(--details-header) shrink-0 flex-col gap-3 overflow-y-auto p-3', inDialog && 'border-b')}>
         {header}
       </section>
       {!inDialog && <HeaderSplitter header={ref} height={height} available={available} />}

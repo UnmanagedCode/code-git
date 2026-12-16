@@ -32,7 +32,8 @@ interface SplitterProps {
  * A resize handle: drag, or the catalogue's keys. A drag captures the pointer, so its moves and its end reach this
  * element's own listeners, which unmount with it: an abandoned drag (pointercancel, a lost capture, an unmount) resizes
  * and stores nothing more. A drag previews the size and commits it once on release; a cancelled one previews the old
- * size again. A key commits only a size it actually moves to, so a clamped value keeps the user's stored choice.
+ * size again. A press by the dragging pointer, or by another once the first has lost its capture, replaces a drag that
+ * lost its end event. The divider line (when `grip`) is drawn inside the strip. A key commits only a size it actually moves to, so a clamped value keeps the user's stored choice.
  */
 export function Splitter({ orientation, label, value, min, max, clamp, step, sign, stepKey, boundKey, preview, commit, grip = true, className }: SplitterProps) {
   const vertical = orientation === 'vertical';
@@ -49,13 +50,18 @@ export function Splitter({ orientation, label, value, min, max, clamp, step, sig
     setDragged(null);
   };
   const onPointerDown = (e: PointerEvent<HTMLElement>) => {
-    // A second contact (a touch's other finger) must not take over a drag in progress.
-    if (e.button !== 0 || drag.current) return;
+    if (e.button !== 0) return;
+    const held = drag.current;
+    // A second contact (a touch's other finger) must not take over a drag in progress. A held drag whose pointer lost
+    // its capture (or the same pointer pressing again) lost its end event: it is abandoned, never a reason to refuse.
+    if (held && held.pointerId !== e.pointerId && e.currentTarget.hasPointerCapture(held.pointerId)) return;
+    if (held) preview(value);
     // preventDefault keeps text from being selected during the drag, and also suppresses the focus a click would give.
     e.preventDefault();
     e.currentTarget.focus();
     e.currentTarget.setPointerCapture(e.pointerId);
     drag.current = { pointerId: e.pointerId, from: at(e), px: value };
+    setDragged(value);
   };
   const onPointerMove = (e: PointerEvent) => {
     if (drag.current?.pointerId !== e.pointerId) return;
@@ -78,20 +84,23 @@ export function Splitter({ orientation, label, value, min, max, clamp, step, sig
       aria-valuenow={dragged ?? value}
       aria-valuemin={min}
       aria-valuemax={max}
+      data-dragging={dragged !== null ? '' : undefined}
       tabIndex={0}
       className={cn(
-        'group flex shrink-0 touch-none items-center justify-center outline-none hover:bg-ring/40 focus-visible:bg-ring/40',
+        'group relative flex shrink-0 touch-none items-center justify-center outline-none hover:bg-ring/40 focus-visible:bg-ring/40 data-dragging:bg-ring/40',
         vertical ? 'w-2 cursor-col-resize' : 'h-2 cursor-row-resize',
+        // The divider is drawn inside the strip, so grabbing the visible line hits the handle.
+        grip && 'before:absolute before:bg-border ' + (vertical ? 'before:inset-y-0 before:left-[3px] before:w-px' : 'before:inset-x-0 before:top-[3px] before:h-px'),
         className,
       )}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={(e) => end(e, true)}
       onPointerCancel={(e) => end(e, false)}
-      onLostPointerCapture={(e) => end(e, false)}
+      onLostPointerCapture={(e) => { if (e.target === e.currentTarget) end(e, false); }}
       onKeyDown={onKeyDown}
     >
-      {grip && <span className={cn('rounded-full bg-border group-hover:bg-ring group-focus-visible:bg-ring', vertical ? 'h-8 w-1' : 'h-1 w-8')} />}
+      {grip && <span className={cn('relative rounded-full bg-border group-hover:bg-ring group-focus-visible:bg-ring group-data-dragging:bg-ring', vertical ? 'h-8 w-1' : 'h-1 w-8')} />}
     </div>
   );
 }

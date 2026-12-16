@@ -69,11 +69,11 @@ export function Shell() {
         <>
           <RepoHeader key={tabKey(shown)} tab={shown} />
           <main ref={setMain} className="flex min-h-0 flex-1">
-            <Slot slot="left" tab={shown} className="hidden w-(--pane-left) shrink-0 overflow-y-auto border-r lg:block" />
+            <Slot slot="left" tab={shown} className="hidden w-(--pane-left) shrink-0 overflow-y-auto lg:block" />
             <PaneHandle side="left" main={main} layout={panes} />
             <Slot slot="center" tab={shown} className="min-w-0 flex-1 overflow-auto" />
             <PaneHandle side="right" main={main} layout={panes} />
-            <Slot slot="right" tab={shown} className="hidden w-(--pane-right) shrink-0 overflow-y-auto border-l lg:block" />
+            <Slot slot="right" tab={shown} className="hidden w-(--pane-right) shrink-0 overflow-y-auto lg:block" />
           </main>
         </>
       ) : (
