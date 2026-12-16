@@ -367,6 +367,27 @@ test('overlapping actions on two files: each stays busy until its own mapping se
   expect(w.posts('stage.stageLines')).toEqual([]);
 });
 
+// Invariant: an action's busy state outlives the diff view's remount on a tab switch: back on the tab, the file stays
+// busy until its own mapping settles, and only one write is posted.
+test('a pending mapping keeps its file busy across a tab switch and back; one write', async () => {
+  const m = held<unknown>();
+  const w = await showTwo({ 'stage.mapLines': () => m.promise });
+  const stage = () => within(diff()).getAllByRole('button', { name: 'Stage hunk' })[0];
+  await userEvent.click(stage());
+  await waitFor(() => expect(w.posts('stage.mapLines')).toHaveLength(1));
+  act(() => dispatchTabs({ type: 'open', tab: { project: 'other', worktree: null } }));
+  await waitFor(() => expect(screen.queryByRole('region', { name: 'Diff' })).toBeNull());
+  act(() => dispatchTabs({ type: 'activateIndex', index: 0 }));
+  await rendered();
+  expect(stage().hasAttribute('disabled')).toBe(true);
+  m.resolve(mapped(false));
+  await waitFor(() => expect(w.posts('stage.stageLines')).toEqual([mapped(false).request]));
+  await waitFor(() => expect(stage().hasAttribute('disabled')).toBe(false));
+  await flush();
+  expect(w.posts('stage.mapLines')).toHaveLength(1);
+  expect(w.posts('stage.stageLines')).toHaveLength(1);
+});
+
 // Invariant: a line selection belongs to the diff it was made on: a layout flip (same request) keeps it, a scope flip
 // (another request) shows none.
 test('a line selection survives a layout flip and is not carried into the other scope', async () => {

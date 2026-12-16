@@ -13,6 +13,7 @@ import { extendRange, hunkRequest, lineKey, toggle, toRequest } from '@/features
 import { useGraphData } from '@/state/graph';
 import { useFileView } from '@/state/fileView';
 import { clearLineSelection, setLineSelection, useLineSelection } from '@/state/lineSelection';
+import { holdLines, useLinesBusy } from '@/state/linesBusy';
 import { useStore } from '@/state/store';
 import {
   contextFor, diffStore, fileKey, forceFile, loadFile, loadList, prefsStore, setNotice, setSelection, whitespaceFor,
@@ -94,24 +95,17 @@ function DiffView({ tab }: { tab: Tab }) {
   const generation = state?.generation ?? 0;
   const sel = useLineSelection(tab, key, generation);
   // Busy for the file an action was started on only: another file, tab or whitespace setting is not blocked by it.
-  // Counted per target, so actions in flight on several files keep each busy until its own settles.
+  // Counted per target in a store (state/linesBusy.ts), so each file stays busy until its own actions settle, across
+  // this view's remount on a tab switch too.
   const target = lineTargetOf(tab, state ?? null, key);
-  const [busy, setBusy] = useState<ReadonlyMap<string, number>>(new Map());
-  const linesBusy = (busy.get(target) ?? 0) > 0;
-  const hold = (t: string, by: 1 | -1) => setBusy((m) => {
-    const n = (m.get(t) ?? 0) + by;
-    const next = new Map(m);
-    if (n > 0) next.set(t, n);
-    else next.delete(t);
-    return next;
-  });
+  const linesBusy = useLinesBusy(target);
   const partial = !!file && !!state && canPartial(file, diff, prefs, state.source);
   const section = state?.source.kind === 'staged' ? 'staged' : 'unstaged';
   const runLines = (action: LineAction, req: ReturnType<typeof toRequest>) => {
     if (!diff) return;
     const issued = target;
-    hold(issued, 1);
-    void applyLines(tab, action, diff, context, req, ws).finally(() => hold(issued, -1));
+    holdLines(issued, 1);
+    void applyLines(tab, action, diff, context, req, ws).finally(() => holdLines(issued, -1));
   };
   // Lines are stashed only from a file with nothing staged (stash.pushLines refuses it otherwise).
   useStore(workdirStore);
@@ -122,7 +116,7 @@ function DiffView({ tab }: { tab: Tab }) {
   const stashLines = (req: LineSelection[]) => {
     if (!diff || !req.length) return;
     const issued = target;
-    hold(issued, 1);
+    holdLines(issued, 1);
     setNotice(tab, null);
     void mapIfIgnored(tab, 'stash', diff, context, req, ws).then((m) => {
       if (!mayAct(tab, issued)) return;
@@ -130,7 +124,7 @@ function DiffView({ tab }: { tab: Tab }) {
       openStashSave(tab, { mode: 'lines', request: m.request, count: m.lines.length, ...(hidden.length ? { hidden } : {}) });
     }, (e: unknown) => {
       if (currentLineTarget(tab) === issued) setNotice(tab, `Could not stash the selection: ${e instanceof Error ? e.message : String(e)}`);
-    }).finally(() => hold(issued, -1));
+    }).finally(() => holdLines(issued, -1));
   };
   const staging = useMemo<StagingView | undefined>(() => (partial && diff && key ? {
     selected: sel.keys,

@@ -103,6 +103,7 @@
 | `features/submodules/` | The Submodules panel, its menu, dialogs and the pointer prompt on exit ([submodules → UI](submodules.md#ui-frontendsrcfeaturessubmodules)); `SubmoduleDialogHost` mounted by `Shell` |
 | `state/submoduleDialog.ts` | The one open submodule dialog (`add`, `editUrl`, `pointer`) |
 | `state/lineSelection.ts` | Per tab, the selected `h:i` line keys, valid only for the viewed `fileKey` and diff list `generation` |
+| `state/linesBusy.ts` | Hunk and line actions in flight, counted per target token (`features/staging/target.ts`); module-level so the diff view's remount on a tab switch keeps a file busy |
 | `lib/confirm.ts` | `confirm(opts)` → `Promise<boolean>`: the one pending confirmation, rendered by `ConfirmHost` (`features/workdir/ConfirmDialog.tsx`) |
 | `lib/download.ts` | `downloadBytes` (blob URL → `a.download`), `decodeBase64`: the only object-URL / download-link builder |
 | `shell/Shell.tsx` | Layout, panel slots, picker |
