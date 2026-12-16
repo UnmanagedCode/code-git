@@ -3,7 +3,11 @@
 // real mouse, CDP touch (hasTouch only) and CDP pen. Per context:
 //   A. each handle, dragged from its centre, resizes; the next drag (back) works too — regression guards
 //   B. the drawn divider of the panes and the details header, found by pixels in a screenshot: a press on it (and a few px
-//      either side) resizes — this is the condition that reproduces "I click the line and cannot drag"
+//      either side) resizes. On the old code, MOUSE and PEN presses reproduce "I click the line and cannot drag" in every
+//      context through four presses: left pane −3 px, right pane line press, right pane +3 px, details header −3 px
+//      (the left pane's line press and +3 px and the header's line press pass there: the subpixel hit test rounds them
+//      into the adjacent strip). CDP TOUCH presses all pass on the old code: Chromium's touch target adjustment snaps a
+//      near-line touch into the 8 px strip. They are regression guards.
 // Screenshots go to out/splitters/<context>.png (hover, then mid-drag). Fails on a console error, a page error or a ≥400
 // response other than the host files.
 // Run: node harness/playwright/splitters.mjs   (needs `npm run prepare` first, for frontend/dist)
