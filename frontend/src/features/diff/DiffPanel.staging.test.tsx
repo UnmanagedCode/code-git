@@ -368,9 +368,14 @@ test('overlapping actions on two files: each stays busy until its own mapping se
 });
 
 // Invariant: an action's busy state outlives the diff view's remount on a tab switch: back on the tab, the file stays
-// busy until its own mapping settles, and only one write is posted.
-test('a pending mapping keeps its file busy across a tab switch and back; one write', async () => {
+// busy until its own mapping settles, and only one write is posted. Ignore whitespace is either on before the diff
+// opens (a persisted pref: the token the view mounts with is the one the action uses) or turned on after it.
+test.each([
+  ['on before the diff opens', true],
+  ['turned on after the diff opens', false],
+])('a pending mapping keeps its file busy across a tab switch and back; one write (Ignore whitespace %s)', async (_n, before) => {
   const m = held<unknown>();
+  if (before) act(() => setPrefs({ ignoreWhitespace: true }));
   const w = await showTwo({ 'stage.mapLines': () => m.promise });
   const stage = () => within(diff()).getAllByRole('button', { name: 'Stage hunk' })[0];
   await userEvent.click(stage());
