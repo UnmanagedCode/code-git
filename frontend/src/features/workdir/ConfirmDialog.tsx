@@ -28,7 +28,7 @@ export function ConfirmHost() {
           {o.irreversible && <p className="text-sm font-medium text-destructive">This cannot be undone.</p>}
           <DialogFooter>
             <Button variant="outline" onClick={() => settleConfirm(false)}>Cancel</Button>
-            <Button variant="destructive" onClick={() => settleConfirm(true)}>{o.confirmLabel}</Button>
+            <Button variant={o.tone ?? 'destructive'} onClick={() => settleConfirm(true)}>{o.confirmLabel}</Button>
           </DialogFooter>
         </DialogContent>
       )}

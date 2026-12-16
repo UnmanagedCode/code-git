@@ -93,7 +93,8 @@ Internals: [docs/architecture.md](docs/architecture.md). API and wire contracts:
 - **No image or binary preview** in the diff; blame is its own view (of a commit, never of uncommitted lines), and file history is at most `HISTORY_LIMITS.followMaxCommits` commits deep ([docs/history.md → Known limitations](docs/history.md#known-limitations)).
 - **Non-UTF-8 text shows replacement characters** in the diff (hunk and line staging still writes the exact bytes).
 - **The Changes lists do not watch the disk**: they reload on first show, on Reload / Refresh and after every op.
-- **Hunk and line staging is for modified (`M`) text files only**, with whitespace shown; other files are staged whole.
+- **Hunk and line staging is for modified (`M`) text files only**; other files are staged whole.
+- **With Ignore whitespace on, hunk and line actions apply the real changes in the selected range**, hidden whitespace edits included (asked first); there is no content-only staging ([docs/features.md → Diff](docs/features.md#diff)).
 - **A patch applies to the working tree or the index, never both at once** (`git apply --index` writes through untracked symlinks); apply, then stage.
 - **Ignore writes the root `.gitignore`** only, never `.git/info/exclude`.
 - **Ref writes need git ≥ 2.24** on the project's System; a remote whose fetch refspecs code-git cannot map refuses branch pushes and remote deletes; a remote ref's undo value is the best one known locally ([docs/refs.md → Known limitations](docs/refs.md#known-limitations)).

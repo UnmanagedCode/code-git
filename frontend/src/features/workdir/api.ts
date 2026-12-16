@@ -21,6 +21,14 @@ export const unstageFiles = (t: Target, p: PathsOrAll) => runOp<{ paths: string[
 export const discardFiles = (t: Target, p: { tracked: string[]; untracked: string[] }) =>
   runOp<{ tracked: string[]; untracked: string[] }>('stage.discardFiles', t, p);
 
+/** The line actions stage.mapLines maps for: the three line ops and stash.pushLines. */
+export type MapAction = 'stage' | 'unstage' | 'discard' | 'stash';
+/** A real change line a request names; `no` is its number on its own side, `hidden` = Ignore whitespace did not show it as a change. */
+export interface MappedLine { kind: 'add' | 'del'; no: number; text: string; noNewline: boolean; hidden: boolean }
+/** A selection as the write op takes it, and the real change lines it names (file order). */
+export interface MappedSelection { request: SelectionRequest; lines: MappedLine[] }
+/** Maps a selection made on the Ignore-whitespace diff onto the file's real diff (docs/protocol.md → stage.mapLines). */
+export const mapLines = (t: Target, r: SelectionRequest & { action: MapAction }) => runOp<MappedSelection>('stage.mapLines', t, r);
 export const stageLines = (t: Target, r: SelectionRequest) => runOp<{ path: string }>('stage.stageLines', t, r);
 export const unstageLines = (t: Target, r: SelectionRequest) => runOp<{ path: string }>('stage.unstageLines', t, r);
 export const discardLines = (t: Target, r: SelectionRequest) => runOp<{ path: string; patchB64: string }>('stage.discardLines', t, r);

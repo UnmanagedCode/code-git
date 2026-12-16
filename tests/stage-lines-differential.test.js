@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { hermeticEnv } from './_git.js';
+import { oracle, rng } from './_lineOracle.js';
 import { hostile, opWorld } from './_ops.js';
 
 // A seeded randomized differential test: random small files (few distinct lines, so occurrences repeat; final newline
@@ -16,16 +17,6 @@ const CASES = 14; // per (action, context)
 const CONTEXTS = [0, 3, 'full'];
 const ACTIONS = ['stage', 'unstage', 'discard'];
 
-function rng(seed) {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 const ALPHABET = ['a', 'b', 'c', 'f'];
 
 function randomPair(r) {
@@ -42,52 +33,6 @@ function randomPair(r) {
   if (r() < 0.2) edited.unshift(pick());
   const text = (ls, nl) => (ls.length ? ls.join('\n') + (nl ? '\n' : '') : '');
   return { base: text(base, r() < 0.5), edited: text(edited.length ? edited : [pick()], r() < 0.5) };
-}
-
-/** A file's lines, each with its own terminator (the last may have none). */
-const linesOf = (s) => s.match(/[^\n]*\n|[^\n]+$/g) ?? [];
-
-/**
- * The intended result. `from` = the side the change applies to (stage: old; unstage/discard: new), `other` = the other side.
- * Within a change block the i-th removed line pairs with the i-th added line; forward keeps unselected removed lines and
- * inserts selected added lines after their pair; reverse keeps unselected added lines and re-inserts selected removed
- * lines before their pair.
- */
-function oracle(fd, selected, forward, oldText, newText) {
-  const oldL = linesOf(oldText);
-  const newL = linesOf(newText);
-  const base = forward ? oldL : newL;
-  const out = [];
-  let cursor = 0; // lines of `base` copied so far
-  for (const h of fd.hunks) {
-    let prevNo = null;
-    for (let i = 0; i < h.lines.length;) {
-      const l = h.lines[i];
-      if (l.kind === 'context') { prevNo = forward ? l.oldNo : l.newNo; i++; continue; }
-      const dels = [];
-      const adds = [];
-      for (; i < h.lines.length && h.lines[i].kind !== 'context'; i++) (h.lines[i].kind === 'del' ? dels : adds).push(h.lines[i]);
-      const own = forward ? dels : adds;
-      const [start, count] = forward ? [h.oldStart, h.oldLines] : [h.newStart, h.newLines];
-      const before = own.length ? (forward ? own[0].oldNo : own[0].newNo) - 1 : prevNo ?? (count ? start - 1 : start);
-      while (cursor < before) out.push(base[cursor++]);
-      for (let k = 0; k < Math.max(dels.length, adds.length); k++) {
-        const d = dels[k];
-        const a = adds[k];
-        if (forward) {
-          if (d && !selected.has(d)) out.push(oldL[d.oldNo - 1]);
-          if (a && selected.has(a)) out.push(newL[a.newNo - 1]);
-        } else {
-          if (d && selected.has(d)) out.push(oldL[d.oldNo - 1]);
-          if (a && !selected.has(a)) out.push(newL[a.newNo - 1]);
-        }
-      }
-      cursor = before + own.length;
-      prevNo = null;
-    }
-  }
-  while (cursor < base.length) out.push(base[cursor++]);
-  return out.join('');
 }
 
 test(`selection ops match the oracle against real git (seed ${SEED}, ${CASES} cases × stage/unstage/discard × context 0/3/full)`, { timeout: 120_000 }, async (t) => {

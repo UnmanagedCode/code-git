@@ -4,7 +4,9 @@ import { bad, filePath, FROM_STDIN, nulPaths, paramsObject, pathList } from '../
 import { undoRecord } from '../refs/undo.js';
 import { discardGates, discardSnapshot, discardWrites } from '../stage/discard.js';
 import { STAGE_LIMITS } from '../stage/limits.js';
-import { readSelectionPatch, selectionParams } from '../stage/readSelection.js';
+import { applyContextFor, readFileDiffText, readSelectionPatch, selectionParams } from '../stage/readSelection.js';
+import { buildSelectionPatch } from '../stage/selection.js';
+import { mapIgnoreWhitespace, withNewlineBlock } from '../stage/wsMap.js';
 import { plans } from '../undo/plans.js';
 import { assertWorktree } from '../worktree.js';
 
@@ -34,19 +36,63 @@ const LINE_ACTIONS = {
   discard: { cached: false, direction: 'reverse', apply: ['-R'] },
 };
 
+/**
+ * The diff a line action reads (readFileDiffText's `revs`): HEAD → index when `cached`, else index → worktree. An unborn
+ * HEAD has no HEAD → index diff to select from: PARTIAL_UNSUPPORTED.
+ */
+async function selectionRevs(git, cached) {
+  if (!cached) return [];
+  const head = await commitOid(git, 'HEAD');
+  if (!head) throw new Refusal('PARTIAL_UNSUPPORTED', 'a file with no commit yet can only be unstaged whole');
+  return ['--cached', '--end-of-options', head];
+}
+
 async function applySelection(git, p, action) {
   await assertWorktree(git);
   const a = LINE_ACTIONS[action];
-  let revs = [];
-  if (a.cached) {
-    const head = await commitOid(git, 'HEAD');
-    if (!head) throw new Refusal('PARTIAL_UNSUPPORTED', 'a file with no commit yet can only be unstaged whole');
-    revs = ['--cached', '--end-of-options', head];
-  }
+  const revs = await selectionRevs(git, a.cached);
   const bytes = await readSelectionPatch(git, p, { revs, direction: a.direction });
   // The flags override apply.whitespace / apply.ignoreWhitespace; git checks the context, so a race fails instead of fuzzing.
   await git(['apply', ...a.apply, '--whitespace=nowarn', '--no-ignore-whitespace', '-'], { stdin: bytes });
   return { path: p.path, ...(action === 'discard' ? { patchB64: bytes.toString('base64') } : {}) };
+}
+
+/**
+ * What stage.mapLines checks per action: the diff it reads (`cached`) and the directions the write op builds. `stash`
+ * is stash.pushLines, which reads index → worktree and builds both (wiki: gotchas/stash).
+ */
+const MAP_ACTIONS = {
+  ...Object.fromEntries(Object.entries(LINE_ACTIONS).map(([k, a]) => [k, { cached: a.cached, directions: [a.direction] }])),
+  stash: { cached: false, directions: ['forward', 'reverse'] },
+};
+
+/**
+ * A selection made on the file's Ignore-whitespace diff as the request the write op takes (docs/protocol.md →
+ * stage.mapLines). Reads both diffs, maps (stage/wsMap.js), then builds every patch the write op would, so a selection
+ * the write op would refuse is refused here, before the user is asked anything.
+ */
+async function mapSelection(git, p) {
+  await assertWorktree(git);
+  const a = MAP_ACTIONS[p.action];
+  const revs = await selectionRevs(git, a.cached);
+  const read = (context, whitespace = 'none') => readFileDiffText(git, p.path, { revs, context, whitespace });
+  const wsText = await read(p.context, 'all');
+  const realText = await read(p.context);
+  const applyContext = applyContextFor(p.context);
+  const applyText = applyContext === p.context ? realText : await read(applyContext);
+  const check = (m) => { for (const d of a.directions) buildSelectionPatch(realText, m.hunks, d, applyText); };
+  let mapped = mapIgnoreWhitespace(wsText, realText, p.hunks);
+  try {
+    check(mapped);
+  } catch (e) {
+    if (e.code !== 'SELECTION_UNSUPPORTED') throw e;
+    // A missing end-of-file newline change `-w` did not show; a second refusal names a line the user can select.
+    const extended = withNewlineBlock(wsText, realText, mapped);
+    if (!extended) throw e;
+    check(extended);
+    mapped = extended;
+  }
+  return { request: { path: p.path, context: p.context, hunks: mapped.hunks }, lines: mapped.lines };
 }
 
 export const ops = [
@@ -100,6 +146,16 @@ export const ops = [
       return { tracked: p.tracked, untracked: p.untracked, undo: undoRecord({ discard: { snapshot, tracked: p.tracked, untracked: p.untracked } }) };
     },
     undo: plans.discardFiles,
+  },
+  {
+    name: 'stage.mapLines',
+    kind: 'read',
+    params(raw) {
+      const { action, ...selection } = paramsObject(raw, ['action', 'path', 'context', 'hunks'], 'stage.mapLines');
+      if (typeof action !== 'string' || !Object.hasOwn(MAP_ACTIONS, action)) throw bad(`action must be one of ${Object.keys(MAP_ACTIONS).join(', ')}`);
+      return { action, ...selectionParams(selection, 'stage.mapLines') };
+    },
+    run: mapSelection,
   },
   {
     name: 'stage.stageLines',

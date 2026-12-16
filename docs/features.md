@@ -254,7 +254,7 @@ The diff has no file list of its own: the list beside it in the right slot drive
 | Diff scope: Hunk / Full | How much of the file the diff shows, and so what it requests. Hunk (default): the changed hunks with N context lines, each under its `@@` header. Full: the whole file (one `-U<FULL_CONTEXT>` request), no hunk headers |
 | Diff layout: Inline / Split | How it is laid out; render-only, never refetches. Inline (default): one column, old and new line numbers, +/− markers. Split: old beside new, each side numbered (under each `@@` header in Hunk scope). Any scope with any layout |
 | Diff / File | File: the new side's full content (the old side for a deleted file), numbered, no +/− markers |
-| Ignore whitespace | Off by default. On: `git diff -w` for the list and the file, so whitespace-only edits are hidden (a file whose only change is whitespace leaves the list). Reloads the list too. Hunk and line staging are off while it is on |
+| Ignore whitespace | Off by default. On: `git diff -w` for the list and the file, so whitespace-only edits are hidden (a file whose only change is whitespace leaves the list). Reloads the list too. Hunk and line staging map the selection onto the real changes: see **With Ignore whitespace on** below |
 | Context lines | `CONTEXT_CHOICES` (`state/diff.ts`), default 3 — Hunk scope only |
 | Wrap lines | Wraps long lines instead of scrolling (Split clips them when off) |
 | Syntax highlighting | On by default |
@@ -278,7 +278,7 @@ The diff has no file list of its own: the list beside it in the right slot drive
 | No content change (rename-only, mode-only, whitespace hidden by Ignore whitespace) | "No content changes" + the mode or rename line |
 | List over its cap | An alert in the diff: the diff is too large to list; the Changed files panel stays empty, the bound details say "The changed files could not be listed; the diff says why." (no file count) |
 
-**Hunk and line staging** — only on an unstaged or staged diff of a modified (`M`) text file, with **Ignore whitespace** off and the Diff view (not File view); not on added, deleted, renamed, untracked, binary, submodule, conflicted or LFS-pointer files, nor on commit or compare diffs:
+**Hunk and line staging** — only on an unstaged or staged diff of a modified (`M`) text file, in the Diff view (not File view); not on added, deleted, renamed, untracked, binary, submodule, conflicted or LFS-pointer files, nor on commit or compare diffs:
 
 | Control | Unstaged diff | Staged diff |
 |---|---|---|
@@ -289,6 +289,13 @@ The diff has no file list of its own: the list beside it in the right slot drive
 - Within a run of removed and added lines, the i-th removed line pairs with the i-th added one (as Split shows them): staging only that pair replaces that line.
 - Discarding asks first and previews the removed/added lines. A refusal shows in the header: the file changed since it was shown (reload it), or a selection that leaves out the end-of-file newline change.
 - After each action the selection clears and the diff, the Changes lists and the header reload.
+
+**With Ignore whitespace on** the same controls act on git's real changes (`stage.mapLines`, [protocol](protocol.md#stagemaplines-read-cancellable)); there is no content-only staging:
+
+- **What is applied:** every real change inside the selected range. A range is a stretch of selected lines within one shown hunk with no unselected change line between them; the context lines inside it count, the hunk's own leading and trailing context do not, and the gap between two shown hunks never does. **Stage hunk** covers the hunk's first to last change line; in Full scope the file is one hunk.
+- **Hidden whitespace changes inside the range are applied too**, and a missing or added final newline the selection needs (Ignore whitespace treats `x` and `x⏎` as equal).
+- **Asked first:** Stage / Unstage open a confirmation only when the range holds hidden changes ("Stage N lines including H hidden whitespace changes?", **Stage with whitespace** / **Unstage with whitespace**), listing them with `·` for a space, `→` for a tab, and "(no newline at end of file)". Discard's own confirmation previews the real lines it removes and says how many were hidden. Stash's save dialog counts the real lines and shows a note listing the hidden ones.
+- A selection that maps to no real change, or that would leave out a visible end-of-file newline change, is refused in the diff header before any confirmation.
 
 **Restore file to this version…** (the bound file list's menu, one file, when the diff's new side is a commit — a commit, a range or a ref vs HEAD; not for a deleted file or a submodule): after a confirmation, puts that commit's version of the file in the index and the working tree, overwriting uncommitted changes to it.
 

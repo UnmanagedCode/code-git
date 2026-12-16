@@ -105,6 +105,7 @@ for (const bare of ['true', 'false', 'unset', 'include-false', 'newline-path']) 
     const b = await bareWorld(t, bare);
     const before = b.snapshot();
     await assert.rejects(b.op('repo.summary'), refused('BARE_REPO'));
+    await assert.rejects(b.op('stage.mapLines', { action: 'stage', path: 'HEAD', hunks: [{ header: '@@ -1 +1 @@', lines: [{ index: 0, text: 'x' }] }] }), refused('BARE_REPO'));
     for (const [name, params] of WRITES) await assert.rejects(b.op(name, params), refused('BARE_REPO'), name);
     assert.deepEqual(b.snapshot(), before);
     assert.equal(fs.existsSync(path.join(b.dir, '.gitignore')), false);

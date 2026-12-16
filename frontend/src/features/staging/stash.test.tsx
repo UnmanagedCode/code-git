@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { afterEach, expect, test } from 'vitest';
 import { openDiff } from '@/features/diff/openDiff';
 import { Shell } from '@/shell/Shell';
+import { setPrefs } from '@/state/diff';
 import { lineSelectionStore } from '@/state/lineSelection';
 import { dispatchTabs, tabKey } from '@/state/tabs';
 import { dfile, fdiff, hunk } from '@/test/diffFixtures';
@@ -77,6 +78,37 @@ test('Stash hunk… sends the whole hunk', async () => {
   await waitFor(() => expect(w.posts('stash.pushLines')).toEqual([
     { path: 'src/a.ts', context: 3, hunks: [{ header: H2, lines: [{ index: 0, text: 'x' }, { index: 1, text: 'y' }] }] },
   ]));
+});
+
+const mapped = (hidden: boolean) => ({
+  request: { path: 'src/a.ts', context: 3, hunks: [{ header: '@@ -9,3 +9,3 @@', lines: [0, 1, 2].map((index) => ({ index, text: `real${index}` })) }] },
+  lines: [
+    { kind: 'del', no: 9, text: '\tw', noNewline: false, hidden },
+    { kind: 'del', no: 10, text: 'x', noNewline: false, hidden: false },
+    { kind: 'add', no: 10, text: 'y', noNewline: false, hidden: false },
+  ],
+});
+
+// Invariant: under Ignore whitespace, Stash hunk… maps the hunk with action stash, the dialog counts the mapped real
+// lines and notes the hidden ones (only when there are some), and Stash sends the mapped request plus the message.
+test.each([true, false])('Ignore whitespace (hidden lines: %s): Stash hunk… maps first, notes hidden lines, stashes the mapped request', async (hidden) => {
+  const w = await show('unstaged', { unstaged: [M], staged: [], answers: { 'stash.pushLines': { oid: 'c'.repeat(40), selector: 'stash@{0}' }, 'stage.mapLines': mapped(hidden) } });
+  act(() => setPrefs({ ignoreWhitespace: true }));
+  await waitFor(() => expect(within(diff()).getAllByRole('button', { name: 'Stash hunk…' })).toHaveLength(2));
+  await userEvent.click(within(diff()).getAllByRole('button', { name: 'Stash hunk…' })[1]);
+  const d = await screen.findByRole('dialog', { name: 'Stash changes' });
+  expect(w.posts('stage.mapLines')).toEqual([{ action: 'stash', path: 'src/a.ts', context: 3, hunks: [{ header: H2, lines: [{ index: 0, text: 'x' }, { index: 1, text: 'y' }] }] }]);
+  expect(within(d).getByText('3 lines of src/a.ts')).toBeTruthy();
+  const note = within(d).queryByRole('note');
+  if (hidden) {
+    expect(note?.textContent).toMatch(/\b1 whitespace change\b/);
+    expect(within(note!).getByLabelText('Hidden whitespace changes').textContent).toBe('-→w');
+  } else {
+    expect(note).toBeNull();
+  }
+  await userEvent.type(within(d).getByRole('textbox', { name: 'Stash message' }), 'ws');
+  await userEvent.click(within(d).getByRole('button', { name: 'Stash' }));
+  await waitFor(() => expect(w.posts('stash.pushLines')).toEqual([{ ...mapped(hidden).request, message: 'ws' }]));
 });
 
 test('the Changes panel\'s "Stash changes…" is disabled with no changes', async () => {

@@ -16,6 +16,22 @@ const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 export const STAGE_BASE = Array.from({ length: 30 }, (_, i) => `const l${i + 1} = ${i + 1};`);
 export const STAGE_EDITED = STAGE_BASE.flatMap((l, i) => (i === 2 ? ['const l3 = 300;'] : i === 24 ? ['const l25 = 2500;', 'const extra = true;'] : [l]));
 
+/** `base` with line N (1-based) replaced by `edits[N]`. */
+const editLines = (base, edits) => base.map((l, i) => edits[i + 1] ?? l);
+/**
+ * The `stagews` project's src/ws.js (staging.mjs, Ignore whitespace): committed, and edited. Hunk 1: lines 5 and 7
+ * edited, line 6 reindented, line 3 reindented in its leading context; hunk 2: lines 20 and 22 edited, line 21 given a
+ * trailing space; line 30 reindented alone.
+ */
+export const WS_BASE = Array.from({ length: 40 }, (_, i) => `  const w${i + 1} = ${i + 1};`);
+export const WS_EDITED = editLines(WS_BASE, {
+  3: '    const w3 = 3;', 5: '  const w5 = 500;', 6: '\tconst w6 = 6;', 7: '  const w7 = 700;',
+  20: '  const w20 = 2000;', 21: '  const w21 = 21; ', 22: '  const w22 = 2200;', 30: '\tconst w30 = 30;',
+});
+/** `stagews`' src/other.js, which has nothing staged (the line stash): lines 4 and 6 edited, line 5 reindented. */
+export const WS_OTHER_BASE = Array.from({ length: 12 }, (_, i) => `  const o${i + 1} = ${i + 1};`);
+export const WS_OTHER_EDITED = editLines(WS_OTHER_BASE, { 4: '  const o4 = 400;', 5: '\tconst o5 = 5;', 6: '  const o6 = 600;' });
+
 export async function seed() {
   const cleanups = [];
   const t = { after: (fn) => cleanups.push(fn) };
@@ -54,6 +70,13 @@ export async function seed() {
     const template = path.join(stage.root, 'gitmessage');
     fs.writeFileSync(template, '# Summary in the imperative\nfeat:\n\n# Why?\n');
     stage.git('config', 'commit.template', template);
+
+    // stagews: hunk and line staging with Ignore whitespace on (staging.mjs): whitespace edits hidden inside and beside
+    // the shown hunks.
+    const stagews = makeRepo(t, { name: 'stagews' });
+    stagews.commit({ 'src/ws.js': WS_BASE.join('\n') + '\n', 'src/other.js': WS_OTHER_BASE.join('\n') + '\n' }, 'initial');
+    stagews.write('src/ws.js', WS_EDITED.join('\n') + '\n');
+    stagews.write('src/other.js', WS_OTHER_EDITED.join('\n') + '\n');
 
     // stash: the stash path (stash.mjs). Two stashes made beforehand ("earlier experiment": README.md + an untracked
     // scratch/notes.txt; "docs draft": docs/guide.md), then src/app.js with two unstaged hunks, a staged lib/util.js and
@@ -107,6 +130,7 @@ export async function seed() {
         notes: { dir: plain, workspace: null, isGitRepo: true },
         diffs: { dir: diffs.repo.dir, workspace: 'Web', isGitRepo: true },
         stage: { dir: stage.dir, workspace: 'Web', isGitRepo: true },
+        stagews: { dir: stagews.dir, workspace: 'Web', isGitRepo: true },
         stash: { dir: stash.dir, workspace: 'Web', isGitRepo: true },
         detached: { dir: detached.dir, workspace: 'Web', isGitRepo: true },
         subs: { dir: subs.dir, workspace: 'Web', isGitRepo: true },
@@ -119,6 +143,7 @@ export async function seed() {
       url: srv.url,
       diffs,
       stage,
+      stagews,
       detached,
       stash,
       subs,

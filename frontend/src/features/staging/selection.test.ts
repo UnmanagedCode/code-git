@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { fdiff, hunk } from '@/test/diffFixtures';
-import { extendRange, hunkRequest, lineKey, previewLines, toggle, toRequest } from './selection';
+import { extendRange, hunkRequest, lineKey, selectedLines, toggle, toRequest } from './selection';
 
 const FD = fdiff([hunk(1, 1, [' a', '-b', '+B', ' c']), hunk(10, 10, ['-x', '-y', '+Y', ' z'], 'fn()')]);
 
@@ -25,8 +25,13 @@ test('toRequest: per hunk in order, its header and selected lines in order with 
   expect(toRequest(FD, [])).toEqual([]);
 });
 
-test('hunkRequest is every add/del line of the hunk; previewLines marks them −/+', () => {
+// Invariant: with whitespace shown, a request names exactly its own lines: kind, side number, text, none hidden.
+test('hunkRequest is every add/del line of the hunk; selectedLines names each with its kind and its own side\'s number', () => {
   const req = hunkRequest(FD, 1);
   expect(req).toEqual([{ header: '@@ -10,3 +10,2 @@ fn()', lines: [{ index: 0, text: 'x' }, { index: 1, text: 'y' }, { index: 2, text: 'Y' }] }]);
-  expect(previewLines(FD, req)).toEqual(['-x', '-y', '+Y']);
+  expect(selectedLines(FD, req)).toEqual([
+    { kind: 'del', no: 10, text: 'x', noNewline: false, hidden: false },
+    { kind: 'del', no: 11, text: 'y', noNewline: false, hidden: false },
+    { kind: 'add', no: 10, text: 'Y', noNewline: false, hidden: false },
+  ]);
 });

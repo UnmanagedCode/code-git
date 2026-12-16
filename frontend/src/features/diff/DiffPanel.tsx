@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { applyLines, type LineAction } from '@/features/staging/actions';
 import { HunkActions } from '@/features/staging/HunkActions';
 import { canPartial } from '@/features/staging/partial';
+import { hiddenLines, mapIfIgnored, previewLine } from '@/features/staging/whitespace';
 import { SelectionBar } from '@/features/staging/SelectionBar';
 import { openStashSave } from '@/features/stash/actions';
 import { StashViewSwitch } from '@/features/stash/StashViewSwitch';
@@ -13,7 +14,7 @@ import { useFileView } from '@/state/fileView';
 import { clearLineSelection, setLineSelection, useLineSelection } from '@/state/lineSelection';
 import { useStore } from '@/state/store';
 import {
-  contextFor, diffStore, fileKey, forceFile, loadFile, loadList, prefsStore, setSelection, whitespaceFor,
+  contextFor, diffStore, fileKey, forceFile, loadFile, loadList, prefsStore, setNotice, setSelection, whitespaceFor,
 } from '@/state/diff';
 import { tabKey, type Tab } from '@/state/tabs';
 import { workdirOf, workdirStore } from '@/state/workdir';
@@ -97,14 +98,21 @@ function DiffView({ tab }: { tab: Tab }) {
   const runLines = (action: LineAction, req: ReturnType<typeof toRequest>) => {
     if (!diff) return;
     setLinesBusy(true);
-    void applyLines(tab, action, diff, context, req).finally(() => setLinesBusy(false));
+    void applyLines(tab, action, diff, context, req, ws).finally(() => setLinesBusy(false));
   };
   // Lines are stashed only from a file with nothing staged (stash.pushLines refuses it otherwise).
   useStore(workdirStore);
   const stagedFiles = workdirOf(tab).staged?.files;
   const stashable = section === 'unstaged' && !!file && !!stagedFiles && !stagedFiles.some((f) => f.path === file.path);
+  // With Ignore whitespace on, the selection is mapped first: the dialog counts the real lines and notes the hidden ones.
   const stashLines = (req: LineSelection[]) => {
-    if (diff && req.length) openStashSave(tab, { mode: 'lines', request: { path: diff.path, context, hunks: req }, count: req.reduce((n, h) => n + h.lines.length, 0) });
+    if (!diff || !req.length) return;
+    setLinesBusy(true);
+    setNotice(tab, null);
+    void mapIfIgnored(tab, 'stash', diff, context, req, ws).then((m) => {
+      const hidden = hiddenLines(m).map(previewLine);
+      openStashSave(tab, { mode: 'lines', request: m.request, count: m.lines.length, ...(hidden.length ? { hidden } : {}) });
+    }, (e: unknown) => setNotice(tab, `Could not stash the selection: ${e instanceof Error ? e.message : String(e)}`)).finally(() => setLinesBusy(false));
   };
   const staging = useMemo<StagingView | undefined>(() => (partial && diff && key ? {
     selected: sel.keys,
@@ -116,7 +124,7 @@ function DiffView({ tab }: { tab: Tab }) {
     hunkActions: (h) => (
       <HunkActions section={section} busy={linesBusy} onAction={(a) => runLines(a, hunkRequest(diff, h))} onStash={stashable ? () => stashLines(hunkRequest(diff, h)) : undefined} />
     ),
-  } : undefined), [partial, diff, key, sel, generation, section, linesBusy, stashable]);
+  } : undefined), [partial, diff, key, sel, generation, section, linesBusy, stashable, ws]);
   const stashes = useGraphData(tab).refs?.stashes;
   const stashView = result?.commit && stashes ? stashViewOf(stashes, result.commit.oid) : null;
   useEffect(() => {

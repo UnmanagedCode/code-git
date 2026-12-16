@@ -45,6 +45,8 @@ test('Stage hunk sends the whole hunk: its header and every add/del line with it
   await waitFor(() => expect(w.posts('stage.stageLines')).toEqual([
     { path: 'src/a.ts', context: 3, hunks: [{ header: H2, lines: [{ index: 0, text: 'x' }, { index: 1, text: 'y' }] }] },
   ]));
+  // Whitespace shown: the selection is the request, nothing is mapped.
+  expect(w.posts('stage.mapLines')).toEqual([]);
 });
 
 test('line clicks and a shift-click range build the exact request; Stage lines sends it and clears the selection', async () => {
@@ -130,28 +132,98 @@ test.each(['split', 'inline'] as const)('Full scope (%s) offers no hunk buttons 
   await waitFor(() => expect(w.posts('stage.stageLines')).toEqual([{ path: 'src/a.ts', context: 'full', hunks: [{ header: H2, lines: [{ index: 1, text: 'y' }] }] }]));
 });
 
-// Invariant: with Ignore whitespace on, no scope/layout combination offers a gutter toggle, a selection bar or a hunk
-// button; turning it off brings them back.
-test('with Ignore whitespace on, no combination offers staging affordances; off brings them back', async () => {
+// Invariant: with Ignore whitespace on, every scope/layout combination offers the gutter toggles and the selection bar,
+// and Hunk scope its hunk buttons (Full scope none, as with whitespace shown).
+test('with Ignore whitespace on, every combination offers staging affordances', async () => {
   await show({ kind: 'unstaged' });
-  await userEvent.click(btn('Select added line 2'));
-  expect(within(diff()).getByRole('toolbar', { name: 'Line selection' })).toBeTruthy();
-  await userEvent.click(btn('Ignore whitespace'));
+  act(() => setPrefs({ ignoreWhitespace: true }));
   for (const scope of ['hunk', 'full'] as const) {
     for (const layout of ['inline', 'split'] as const) {
       act(() => setPrefs({ scope, layout }));
       await rendered();
-      expect(toggles()).toEqual([]);
-      expect(within(diff()).queryByRole('toolbar', { name: 'Line selection' })).toBeNull();
-      expect(within(diff()).queryByRole('button', { name: /hunk/ })).toBeNull();
+      await waitFor(() => expect(toggles()).toHaveLength(4));
+      expect(within(diff()).queryAllByRole('button', { name: 'Stage hunk' })).toHaveLength(scope === 'hunk' ? 2 : 0);
+      await userEvent.click(btn('Select added line 2'));
+      expect(within(diff()).getByRole('toolbar', { name: 'Line selection' })).toBeTruthy();
+      await userEvent.click(btn('Clear'));
     }
   }
-  act(() => setPrefs({ scope: 'hunk', layout: 'inline' }));
-  await userEvent.click(btn('Ignore whitespace'));
+});
+
+const REAL_H = '@@ -1,4 +1,4 @@ fn';
+const mapped = (hidden: boolean) => ({
+  request: { path: 'src/a.ts', context: 3, hunks: [{ header: REAL_H, lines: [0, 1, 2, 3].map((index) => ({ index, text: `real${index}` })) }] },
+  lines: [
+    { kind: 'del', no: 1, text: ' \ta', noNewline: false, hidden },
+    { kind: 'del', no: 2, text: 'foo(bar)', noNewline: false, hidden: false },
+    { kind: 'add', no: 1, text: '  a', noNewline: true, hidden },
+    { kind: 'add', no: 2, text: 'foo(baz)', noNewline: false, hidden: false },
+  ],
+});
+const H1_ALL = { header: H1, lines: [{ index: 1, text: 'foo(bar)' }, { index: 2, text: 'foo(baz)' }] };
+
+// Invariant: under Ignore whitespace, Stage hunk maps the shown hunk first and sends the mapped request unchanged;
+// nothing hidden means no dialog.
+test('Ignore whitespace: Stage hunk posts stage.mapLines for the shown hunk, then stage.stageLines with the mapped request, no dialog', async () => {
+  const w = await show({ kind: 'unstaged' }, M, { answers: { 'stage.mapLines': mapped(false) } });
+  act(() => setPrefs({ ignoreWhitespace: true }));
+  await waitFor(() => expect(within(diff()).getAllByRole('button', { name: 'Stage hunk' })).toHaveLength(2));
+  await userEvent.click(within(diff()).getAllByRole('button', { name: 'Stage hunk' })[0]);
+  await waitFor(() => expect(w.posts('stage.stageLines')).toEqual([mapped(false).request]));
+  expect(w.posts('stage.mapLines')).toEqual([{ action: 'stage', path: 'src/a.ts', context: 3, hunks: [H1_ALL] }]);
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+// Invariant: hidden whitespace changes are applied only after the user confirms a dialog that counts and lists them,
+// whitespace made visible; Cancel sends no write.
+test('Ignore whitespace: hidden lines ask first, listing them with visible whitespace; Cancel sends nothing, Confirm stages', async () => {
+  const w = await show({ kind: 'unstaged' }, M, { answers: { 'stage.mapLines': mapped(true) } });
+  act(() => setPrefs({ ignoreWhitespace: true }));
+  await waitFor(() => expect(within(diff()).getAllByRole('button', { name: 'Stage hunk' })).toHaveLength(2));
+  await userEvent.click(within(diff()).getAllByRole('button', { name: 'Stage hunk' })[0]);
+  let d = await screen.findByRole('dialog');
+  expect(within(d).getByRole('heading').textContent).toMatch(/\b2 hidden\b/);
+  expect(within(d).getByLabelText('Lines').textContent).toBe('-·→a\n+··a  (no newline at end of file)');
+  await userEvent.click(within(d).getByRole('button', { name: 'Cancel' }));
+  expect(w.posts('stage.stageLines')).toEqual([]);
+  await userEvent.click(within(diff()).getAllByRole('button', { name: 'Stage hunk' })[0]);
+  d = await screen.findByRole('dialog');
+  await userEvent.click(within(d).getByRole('button', { name: 'Stage with whitespace' }));
+  await waitFor(() => expect(w.posts('stage.stageLines')).toEqual([mapped(true).request]));
+});
+
+test('Ignore whitespace: Unstage lines on a staged diff maps with action unstage', async () => {
+  const w = await show({ kind: 'staged' }, M, { answers: { 'stage.mapLines': mapped(false) } });
+  act(() => setPrefs({ ignoreWhitespace: true }));
   await waitFor(() => expect(toggles()).toHaveLength(4));
-  expect(within(diff()).getAllByRole('button', { name: 'Stage hunk' })).toHaveLength(2);
-  // The list reloaded for each whitespace flip: the earlier selection is gone.
-  expect(within(diff()).queryByRole('toolbar', { name: 'Line selection' })).toBeNull();
+  await userEvent.click(btn('Select added line 10'));
+  await userEvent.click(btn('Unstage lines'));
+  await waitFor(() => expect(w.posts('stage.unstageLines')).toEqual([mapped(false).request]));
+  expect(w.posts('stage.mapLines')).toEqual([{ action: 'unstage', path: 'src/a.ts', context: 3, hunks: [{ header: H2, lines: [{ index: 1, text: 'y' }] }] }]);
+});
+
+// Invariant: a discard under Ignore whitespace asks once, previewing the real lines it removes (hidden ones with visible
+// whitespace), and sends the mapped request.
+test('Ignore whitespace: Discard hunk… opens one dialog previewing the mapped real lines; Confirm sends the mapped request', async () => {
+  const w = await show({ kind: 'unstaged' }, M, { answers: { 'stage.mapLines': mapped(true) } });
+  act(() => setPrefs({ ignoreWhitespace: true }));
+  await waitFor(() => expect(within(diff()).getAllByRole('button', { name: 'Discard hunk…' })).toHaveLength(2));
+  await userEvent.click(within(diff()).getAllByRole('button', { name: 'Discard hunk…' })[0]);
+  const d = await screen.findByRole('dialog');
+  expect(within(d).getByLabelText('Lines').textContent).toBe('-·→a\n-foo(bar)\n+··a  (no newline at end of file)\n+foo(baz)');
+  expect(w.posts('stage.mapLines')).toEqual([{ action: 'discard', path: 'src/a.ts', context: 3, hunks: [H1_ALL] }]);
+  await userEvent.click(within(d).getByRole('button', { name: 'Discard lines' }));
+  await waitFor(() => expect(w.posts('stage.discardLines')).toEqual([mapped(true).request]));
+  expect(screen.queryAllByRole('dialog')).toEqual([]);
+});
+
+test('Ignore whitespace: a stage.mapLines refusal is shown in the diff header and nothing is written', async () => {
+  const w = await show({ kind: 'unstaged' }, M, { answers: { 'stage.mapLines': json({ error: 'the file changed since its diff was shown', code: 'STALE_DIFF' }, 409) } });
+  act(() => setPrefs({ ignoreWhitespace: true }));
+  await waitFor(() => expect(within(diff()).getAllByRole('button', { name: 'Stage hunk' })).toHaveLength(2));
+  await userEvent.click(within(diff()).getAllByRole('button', { name: 'Stage hunk' })[0]);
+  expect((await within(diff()).findByRole('alert')).textContent).toBe('Could not stage the selection: the file changed since its diff was shown');
+  expect(w.posts('stage.stageLines')).toEqual([]);
 });
 
 // Invariant: a line selection belongs to the diff it was made on: a layout flip (same request) keeps it, a scope flip
@@ -187,14 +259,13 @@ test.each([
   expect(within(diff()).queryByRole('button', { name: /hunk/ })).toBeNull();
 });
 
-// Invariant: File view, and Diff view with Ignore whitespace on, offer no line toggles.
-test('no affordances with whitespace ignored or in File view', async () => {
+// Invariant: File view offers no line toggles, whitespace ignored or not.
+test('no affordances in File view', async () => {
   await show({ kind: 'unstaged' });
   act(() => setPrefs({ view: 'file' }));
   await waitFor(() => expect(toggles()).toEqual([]));
-  act(() => setPrefs({ view: 'diff', ignoreWhitespace: true }));
-  await rendered();
-  expect(toggles()).toEqual([]);
+  act(() => setPrefs({ ignoreWhitespace: true }));
+  await waitFor(() => expect(toggles()).toEqual([]));
 });
 
 test('Restore file to this version… (a commit diff) asks, then resets the file to the diff\'s new commit', async () => {
