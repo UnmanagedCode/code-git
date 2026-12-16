@@ -8,7 +8,7 @@ const Z = '0'.repeat(40);
 const rec = (m1, m2, o1, o2, s, ...paths) => [`:${m1} ${m2} ${o1} ${o2} ${s}`, ...paths];
 const nul = (...fields) => `${fields.join('\0')}\0`;
 
-test('parseRawNumstat: modify, add, delete, rename with score, binary, mode change; joined by record order', () => {
+test('parseRawNumstat: modify, add, delete, rename with score, binary, mode change; each joined to its own counts', () => {
   const out = nul(
     ...rec('100644', '100644', O1, O2, 'M', 'a.txt'),
     ...rec('000000', '100644', Z, O2, 'A', 'new.txt'),
@@ -181,4 +181,32 @@ test('detectLfs: a non-pointer file, a bad oid length, a hunk not starting at li
   assert.equal(detectLfs([hunkOf(2, ptr('a', 1), 2, ptr('b', 2))]), null);
   assert.equal(detectLfs([hunkOf(1, ptr('a', 1), 1, ptr('b', 2)), hunkOf(1, ptr('a', 1), 1, ptr('b', 2))]), null);
   assert.equal(detectLfs([]), null);
+});
+
+// Invariant: with dropUnstated (a whitespace flag), a record --numstat left out leaves the list, and every other record
+// keeps its own counts: the join is by path (a rename or copy by both paths), never by position.
+test('parseRawNumstat dropUnstated: a record numstat left out is dropped; the rest keep their own counts, renames by both paths', () => {
+  const out = nul(
+    ...rec('100644', '100644', O1, O2, 'M', 'ws-only.txt'),
+    ...rec('100644', '100644', O1, O2, 'R066', 'r', 'r2'),
+    ...rec('100644', '100644', O1, O2, 'C075', 'r', 'r3'),
+    ...rec('100644', '100644', O1, O2, 'M', 'u.txt'),
+    '0\t0\t', 'r', 'r2', '4\t1\t', 'r', 'r3', '1\t2\tu.txt',
+  );
+  const rows = (fs) => fs.map((f) => [f.path, f.oldPath, f.status, f.added, f.deleted]);
+  assert.deepEqual(rows(parseRawNumstat(out, { dropUnstated: true })), [
+    ['r2', 'r', 'R', 0, 0], ['r3', 'r', 'C', 4, 1], ['u.txt', null, 'M', 1, 2],
+  ]);
+  // Without the flag a record with no counts is an error, never padded.
+  assert.throws(() => parseRawNumstat(out), /no numstat record for ws-only\.txt/);
+});
+
+test('parseRawNumstat: a numstat record with no raw record is an error, with or without dropUnstated', () => {
+  const out = nul(...rec('100644', '100644', O1, O2, 'M', 'a.txt'), '1\t1\ta.txt', '2\t2\tb.txt');
+  for (const opts of [{}, { dropUnstated: true }]) assert.throws(() => parseRawNumstat(out, opts), /numstat record for b\.txt has no raw record/);
+});
+
+test('parseRawNumstat: an unmerged path listed twice joins each record to its own counts, in order', () => {
+  const out = nul(...rec('000000', '000000', Z, Z, 'U', 'c.txt'), ...rec('100644', '100644', O1, Z, 'M', 'c.txt'), '-\t-\tc.txt', '3\t1\tc.txt');
+  assert.deepEqual(parseRawNumstat(out).map((f) => [f.status, f.added, f.binary]), [['U', null, true]]);
 });
