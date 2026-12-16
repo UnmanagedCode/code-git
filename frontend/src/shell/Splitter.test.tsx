@@ -147,3 +147,77 @@ test('a key that cannot move the size stores nothing', () => {
   fireEvent.keyDown(at.h, { key: 'End' });
   expect(at.commit).not.toHaveBeenCalled();
 });
+
+// Pins: a drag works the same for every pointer type, and only a primary contact starts one.
+test.each(['mouse', 'pen', 'touch'])('a %s drag captures, previews, commits once on release; a cancel restores; a non-primary button starts nothing', (pointerType) => {
+  const { h, preview, commit } = setup();
+  const capture = vi.spyOn(h, 'setPointerCapture');
+  down(h, 50, { pointerType, button: 2 });
+  down(h, 50, { pointerType, button: 5 });
+  fireEvent.pointerMove(h, { clientX: 80, pointerId: 1, pointerType });
+  expect(preview).not.toHaveBeenCalled();
+  down(h, 50, { pointerType });
+  expect(capture).toHaveBeenCalledWith(1);
+  fireEvent.pointerMove(h, { clientX: 80, pointerId: 1, pointerType });
+  expect(preview).toHaveBeenLastCalledWith(230);
+  fireEvent.pointerUp(h, { clientX: 80, pointerId: 1, pointerType });
+  expect(commit.mock.calls).toEqual([[230]]);
+  down(h, 50, { pointerType });
+  fireEvent.pointerMove(h, { clientX: 90, pointerId: 1, pointerType });
+  fireEvent.pointerCancel(h, { pointerId: 1, pointerType });
+  expect(preview).toHaveBeenLastCalledWith(VALUE);
+  expect(commit).toHaveBeenCalledTimes(1);
+});
+
+// Pins: a drag whose end event never arrived must not leave the handle refusing every later press.
+test('a press by the same pointer replaces a drag that lost its end, and drives and commits its own', () => {
+  const { h, preview, commit } = setup();
+  down(h, 50);
+  fireEvent.pointerMove(h, { clientX: 80, pointerId: 1 });
+  h.releasePointerCapture(1);
+  down(h, 100);
+  fireEvent.pointerMove(h, { clientX: 110, pointerId: 1 });
+  expect(preview).toHaveBeenLastCalledWith(210);
+  fireEvent.pointerUp(h, { clientX: 110, pointerId: 1 });
+  expect(commit.mock.calls).toEqual([[210]]);
+});
+
+// Pins: a different pointer takes over only from a drag that no longer holds capture (the abandoned drag restores first).
+test('a different pointer takes over from an abandoned drag, which first restores the size', () => {
+  const { h, preview, commit } = setup();
+  down(h, 50);
+  fireEvent.pointerMove(h, { clientX: 80, pointerId: 1 });
+  h.releasePointerCapture(1);
+  down(h, 100, { pointerId: 2 });
+  expect(preview).toHaveBeenLastCalledWith(VALUE);
+  fireEvent.pointerMove(h, { clientX: 120, pointerId: 2 });
+  expect(preview).toHaveBeenLastCalledWith(220);
+  fireEvent.pointerUp(h, { clientX: 120, pointerId: 2 });
+  expect(commit.mock.calls).toEqual([[220]]);
+});
+
+// Pins: a capture-loss event bubbling from a descendant (the grip) is not the handle's own capture loss.
+test('a lost-capture event from a child element does not end the drag', () => {
+  const { h, preview, commit } = setup();
+  const child = document.createElement('span');
+  h.appendChild(child);
+  down(h, 50);
+  fireEvent.pointerMove(h, { clientX: 80, pointerId: 1 });
+  fireEvent.lostPointerCapture(child, { pointerId: 1 });
+  expect(h.getAttribute('aria-valuenow')).toBe('230');
+  fireEvent.pointerMove(h, { clientX: 90, pointerId: 1 });
+  fireEvent.pointerUp(h, { clientX: 90, pointerId: 1 });
+  expect(commit.mock.calls).toEqual([[240]]);
+  expect(preview).not.toHaveBeenCalledWith(VALUE);
+});
+
+// Pins: drag feedback is exposed as data-dragging, independent of hover media, and cleared by every way a drag ends.
+test.each(['pointerUp', 'pointerCancel', 'lostPointerCapture'] as const)('data-dragging is set during a drag and gone after %s', (end) => {
+  const { h } = setup();
+  expect(h.hasAttribute('data-dragging')).toBe(false);
+  down(h, 50);
+  fireEvent.pointerMove(h, { clientX: 80, pointerId: 1 });
+  expect(h.hasAttribute('data-dragging')).toBe(true);
+  fireEvent[end](h, { clientX: 80, pointerId: 1 });
+  expect(h.hasAttribute('data-dragging')).toBe(false);
+});
