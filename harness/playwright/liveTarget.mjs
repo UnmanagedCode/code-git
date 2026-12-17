@@ -3,7 +3,7 @@
 
 /** Why the picker disables a cc project row (mirrors `disabledReason` in frontend/src/state/useRepos.ts), else null. */
 export const disabledReason = (p) => (p.degraded ? `degraded: ${p.degraded}` : p.systemUnreachable ? p.systemUnreachable
-  : p.gitRefusal ? `git refused: ${p.gitRefusal}` : p.isGitRepo === false ? 'not a git repository' : null);
+  : p.gitRefusal ? `git refused: ${p.gitRefusal}` : p.isGitRepo === false ? 'not a git repo' : null);
 
 /**
  * Checks CONDUCTOR_URL and cc's health, then resolves `args` (`project[/worktree]`) against cc's project list.
@@ -22,7 +22,9 @@ export async function liveTargets(script, args, { many = false } = {}) {
   if (!many && args.length > 1) throw new Error(`${script}: one checkout only (got ${args.length})`);
   const projects = await ccGet('/api/projects');
   const targets = args.map((s) => {
-    const [project, worktree = null] = s.split('/');
+    const parts = s.split('/');
+    if (parts.length > 2 || parts.some((x) => x === '')) throw new Error(`${script}: bad target '${s}': expected project[/worktree]`);
+    const [project, worktree = null] = parts;
     const p = projects.find((x) => x.name === project);
     const names = (p?.worktrees ?? []).map((w) => w.worktreeName);
     const why = !p ? 'no such project' : disabledReason(p)

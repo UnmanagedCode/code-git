@@ -23,6 +23,8 @@ const { bootServer, withPage } = await import(BROWSER);
 const here = path.dirname(fileURLToPath(import.meta.url));
 const outDir = path.join(here, 'out', 'live');
 mkdirSync(outDir, { recursive: true });
+/** A regex matching `text` exactly (a locator's `hasText` string would match a substring). */
+const exactText = (text) => new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
 const label = (c) => (c.worktree ? `${c.project}/${c.worktree}` : c.project);
 const check = (cond, what) => { if (!cond) throw new Error(`live: ${what}`); console.log(`ok: ${what}`); };
 
@@ -93,9 +95,10 @@ try {
       await page.getByRole('button', { name: 'Open repository', exact: true }).click();
       if (c.worktree) {
         await dialog.getByRole('button', { name: `Show worktrees of ${c.project}`, exact: true }).click();
-        // A worktree button's name also holds its branch and `locked` badge: pick the row by its own name span.
+        // A worktree button's name also holds its branch and `locked` badge: pick the row by its first span, the worktree name
+        // (a sibling row's branch span can equal this name).
         await dialog.getByRole('list', { name: `Checkouts of ${c.project}`, exact: true }).getByRole('listitem')
-          .filter({ has: page.getByText(c.worktree, { exact: true }) }).getByRole('button').click();
+          .filter({ has: page.locator('button > span:first-child').filter({ hasText: exactText(c.worktree) }) }).getByRole('button').click();
       } else {
         await dialog.getByRole('button', { name: c.project, exact: true }).click();
       }

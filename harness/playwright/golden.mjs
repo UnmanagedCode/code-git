@@ -45,9 +45,9 @@ try {
 
     await page.getByRole('button', { name: 'Open repository', exact: true }).click();
     await page.getByRole('button', { name: 'Show worktrees of app', exact: true }).click();
-    // A worktree button's name also holds its branch and `locked` badge: pick the row by its own name span.
+    // A worktree button's name also holds its branch and `locked` badge: pick the row by its first span, the worktree name.
     await page.getByRole('list', { name: 'Checkouts of app', exact: true }).getByRole('listitem')
-      .filter({ has: page.getByText('feat', { exact: true }) }).getByRole('button').click();
+      .filter({ has: page.locator('button > span:first-child').filter({ hasText: /^feat$/ }) }).getByRole('button').click();
     await page.getByRole('heading', { name: 'app/feat', exact: true }).waitFor();
     check(await page.getByRole('group', { name: 'HEAD', exact: true }).getByText('feature/login', { exact: true }).isVisible(), 'worktree tab shows its branch');
     check(new URL(page.url()).search === '?project=app&worktree=feat', 'the URL follows the worktree tab');
