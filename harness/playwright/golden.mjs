@@ -44,17 +44,19 @@ try {
     await shot('app');
 
     await page.getByRole('button', { name: 'Open repository', exact: true }).click();
-    await page.getByRole('button', { name: 'Show worktrees of app' }).click();
-    await page.getByRole('button', { name: /^feat/ }).click();
-    await page.getByRole('heading', { name: 'app/feat' }).waitFor();
-    check(await page.getByRole('group', { name: 'HEAD' }).getByText('feature/login', { exact: true }).isVisible(), 'worktree tab shows its branch');
+    await page.getByRole('button', { name: 'Show worktrees of app', exact: true }).click();
+    // A worktree button's name also holds its branch and `locked` badge: pick the row by its own name span.
+    await page.getByRole('list', { name: 'Checkouts of app', exact: true }).getByRole('listitem')
+      .filter({ has: page.getByText('feat', { exact: true }) }).getByRole('button').click();
+    await page.getByRole('heading', { name: 'app/feat', exact: true }).waitFor();
+    check(await page.getByRole('group', { name: 'HEAD', exact: true }).getByText('feature/login', { exact: true }).isVisible(), 'worktree tab shows its branch');
     check(new URL(page.url()).search === '?project=app&worktree=feat', 'the URL follows the worktree tab');
 
     await page.keyboard.press('Control+1');
     await page.getByRole('heading', { name: 'app', exact: true }).waitFor();
     check(await selectedTab() === 'app', 'Ctrl+1 activates the first tab');
     await page.keyboard.press('Control+2');
-    await page.getByRole('heading', { name: 'app/feat' }).waitFor();
+    await page.getByRole('heading', { name: 'app/feat', exact: true }).waitFor();
     check(await selectedTab() === 'app/feat', 'Ctrl+2 activates the second tab');
 
     await setActivity(page, true);

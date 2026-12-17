@@ -116,7 +116,7 @@ try {
     } else {
       await page.goto(`${srv.url}/${route([open.path])}`);
       await page.getByRole('heading', { level: 1, name: open.path, exact: true }).waitFor({ timeout: 60_000 });
-      await header.getByRole('group', { name: 'HEAD' }).waitFor({ timeout: 60_000 });
+      await header.getByRole('group', { name: 'HEAD', exact: true }).waitFor({ timeout: 60_000 });
       check(await header.getByRole('alert').count() === 0, `${label} › ${open.path}: repo.summary loaded without an error`);
       await page.getByText(/^\d+ commits loaded/).waitFor({ timeout: 60_000 });
       check(true, `${label} › ${open.path}: the graph's first page loaded`);
@@ -137,7 +137,7 @@ try {
         await page.getByRole('heading', { level: 1, name: nested.path, exact: true }).waitFor({ timeout: 60_000 });
         const trail = page.getByRole('navigation', { name: 'Submodule path', exact: true });
         check(JSON.stringify(await trail.getByRole('button').allTextContents()) === JSON.stringify([label, open.path]), `${tabLabel}: the breadcrumb names ${label} and ${open.path}`);
-        await header.getByRole('group', { name: 'HEAD' }).waitFor({ timeout: 60_000 });
+        await header.getByRole('group', { name: 'HEAD', exact: true }).waitFor({ timeout: 60_000 });
         check(await header.getByRole('alert').count() === 0, `${tabLabel}: repo.summary loaded without an error`);
         await page.getByText(/^\d+ commits loaded/).waitFor({ timeout: 60_000 });
         check(true, `${tabLabel}: the graph's first page loaded`);

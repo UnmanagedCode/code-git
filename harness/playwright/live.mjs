@@ -129,8 +129,10 @@ try {
       if (c.worktree && !row) { console.log(`note: ${label(c)} skipped: no longer in cc`); continue; }
       await page.getByRole('button', { name: 'Open repository', exact: true }).click();
       if (c.worktree) {
-        await dialog.getByRole('button', { name: `Show worktrees of ${c.project}` }).click();
-        await dialog.getByRole('list', { name: `Checkouts of ${c.project}` }).getByRole('button', { name: new RegExp(`^${c.worktree}`) }).click();
+        await dialog.getByRole('button', { name: `Show worktrees of ${c.project}`, exact: true }).click();
+        // A worktree button's name also holds its branch and `locked` badge: pick the row by its own name span.
+        await dialog.getByRole('list', { name: `Checkouts of ${c.project}`, exact: true }).getByRole('listitem')
+          .filter({ has: page.getByText(c.worktree, { exact: true }) }).getByRole('button').click();
       } else {
         await dialog.getByRole('button', { name: c.project, exact: true }).click();
       }
