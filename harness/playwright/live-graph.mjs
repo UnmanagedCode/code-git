@@ -3,25 +3,22 @@
 // drives is a read: repo.summary, the graph.* ops and the other panels' reads (git with GIT_OPTIONAL_LOCKS=0), cc's
 // project and worktree lists; any op the registry does not call a read fails it.
 // It never calls a write op, never registers, rescans or enables the plugin. The only gate is the DOM bound.
-// Run: CONDUCTOR_URL=http://127.0.0.1:<cc port> node harness/playwright/live-graph.mjs [project[/worktree]]   (default code-conductor)
+// Run: CONDUCTOR_URL=http://127.0.0.1:<cc port> node harness/playwright/live-graph.mjs project[/worktree]
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { liveTargets } from './liveTarget.mjs';
 import { BROWSER } from './resolve.mjs';
 import { measureScroll, summarize } from './graphMeasure.mjs';
 import { MAX_ROWS } from './graphLimits.mjs';
 import { OPS } from '../../src/git/ops/index.js';
 
-const cc = process.env.CONDUCTOR_URL;
-if (!cc) throw new Error('CONDUCTOR_URL is not set: point it at the live cc (see harness/playwright/README.md)');
-const health = await (await fetch(`${cc}/api/health`)).json();
-if (health.app !== 'code-conductor') throw new Error(`${cc} is not a code-conductor: ${JSON.stringify(health)}`);
+const { cc, targets: [{ project, worktree }] } = await liveTargets('live-graph', process.argv.slice(2));
 
 const { bootServer, withPage } = await import(BROWSER);
 const here = path.dirname(fileURLToPath(import.meta.url));
 const outDir = path.join(here, 'out', 'live');
 mkdirSync(outDir, { recursive: true });
-const [project, worktree = null] = (process.argv[2] ?? 'code-conductor').split('/');
 const query = `?project=${encodeURIComponent(project)}${worktree ? `&worktree=${encodeURIComponent(worktree)}` : ''}`;
 
 const srv = await bootServer({ cwd: path.resolve(here, '..', '..'), entry: 'server.js', silent: true, env: { CONDUCTOR_URL: cc } });

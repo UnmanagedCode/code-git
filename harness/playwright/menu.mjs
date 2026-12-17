@@ -126,7 +126,7 @@ for (const scheme of ['light', 'dark']) {
       await shot('opening-cold');
       await unhold();
       await heading('box').waitFor();
-      await summary.getByText('docker · cc-box', { exact: true }).waitFor();
+      await summary.getByText('docker · box-host', { exact: true }).waitFor();
       check(await tabs.count() === 3, 'box opens beside the persisted tabs');
       check(await search() === '?project=box', 'the URL holds box\'s route');
       await shot('remote');

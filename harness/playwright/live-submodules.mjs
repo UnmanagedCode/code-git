@@ -1,29 +1,26 @@
 // READ-ONLY submodule check against a live code-conductor: boots this checkout's backend with CONDUCTOR_URL pointed at
-// it and opens one checkout (default `test`) by URL. Asserts its Submodules panel renders from `submodule.list`, and that
+// it and opens one named checkout by URL. Asserts its Submodules panel renders from `submodule.list`, and that
 // a submodule tab naming a path that is not a cloned submodule (`sub=no-such-sub`) reaches the project's System through
 // cc's form-A exec as `-C no-such-sub --git-dir=.git` and is refused SUBMODULE_NOT_POPULATED. When the checkout has a
 // cloned, unblocked submodule it also opens it as its own repo view, then lists that submodule's own submodules and opens
 // the first cloned, unblocked one two levels deep (the containment preflight's git-dir check passing at both levels);
 // each level it cannot reach prints its own SKIP line.
 // It never calls a write op (it fails if the page does), never registers, rescans or enables the plugin, never seeds.
-// Run: CONDUCTOR_URL=http://127.0.0.1:<cc port> node harness/playwright/live-submodules.mjs [project[/worktree]]
+// Run: CONDUCTOR_URL=http://127.0.0.1:<cc port> node harness/playwright/live-submodules.mjs project[/worktree]
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { OPS } from '../../src/git/ops/index.js';
 import { setActivity } from './activity.mjs';
+import { liveTargets } from './liveTarget.mjs';
 import { BROWSER } from './resolve.mjs';
 
-const cc = process.env.CONDUCTOR_URL;
-if (!cc) throw new Error('CONDUCTOR_URL is not set: point it at the live cc (see harness/playwright/README.md)');
-const health = await (await fetch(`${cc}/api/health`)).json();
-if (health.app !== 'code-conductor') throw new Error(`${cc} is not a code-conductor: ${JSON.stringify(health)}`);
+const { cc, targets: [{ project, worktree }] } = await liveTargets('live-submodules', process.argv.slice(2));
 
 const { bootServer, withPage } = await import(BROWSER);
 const here = path.dirname(fileURLToPath(import.meta.url));
 const outDir = path.join(here, 'out', 'live');
 mkdirSync(outDir, { recursive: true });
-const [project, worktree = null] = (process.argv[2] ?? 'test').split('/');
 const label = worktree ? `${project}/${worktree}` : project;
 const route = (sub) => {
   const q = new URLSearchParams({ project });
