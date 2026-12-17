@@ -13,6 +13,8 @@ import { hermeticEnv } from '../../tests/_git.js';
 import { BROWSER } from './resolve.mjs';
 import { seed, STAGE_BASE, WS_BASE, WS_EDITED } from './seed.mjs';
 
+// git replaces a file by unlinking it and creating it again: a poll can land between the two, so a missing file is "not yet".
+const readOrNull = (f) => { try { return readFileSync(f, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return null; throw e; } };
 const { withPage } = await import(BROWSER);
 const outDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'out');
 mkdirSync(outDir, { recursive: true });
@@ -125,8 +127,8 @@ for (const scheme of ['light', 'dark']) {
       await confirm.waitFor({ state: 'detached' });
       await page.waitForFunction(() => ![...document.querySelectorAll('[data-slot-name=right] [role=region][aria-label="Unstaged Files"] [role=option]')].some((e) => e.getAttribute('data-path') === 'src/app.js'));
       // The list can drop the row before the discard's write reaches the disk: poll the file, not the list.
-      for (let i = 0; i < 50 && readFileSync(path.join(stage.dir, 'src/app.js'), 'utf8') !== lines(afterLines); i++) await new Promise((r) => setTimeout(r, 100));
-      check(readFileSync(path.join(stage.dir, 'src/app.js'), 'utf8') === lines(afterLines), `${scheme}: the worktree lost exactly the discarded line`);
+      for (let i = 0; i < 50 && readOrNull(path.join(stage.dir, 'src/app.js')) !== lines(afterLines); i++) await new Promise((r) => setTimeout(r, 100));
+      check(readOrNull(path.join(stage.dir, 'src/app.js')) === lines(afterLines), `${scheme}: the worktree lost exactly the discarded line`);
 
       // 6. Discard all names the untracked file and the count; Cancel leaves everything.
       await unstaged.getByRole('button', { name: 'Discard all…', exact: true }).click();
@@ -223,7 +225,7 @@ for (const scheme of ['light', 'dark']) {
       await wsConfirm.getByRole('button', { name: 'Discard lines', exact: true }).click();
       await wsConfirm.waitFor({ state: 'detached' });
       const wsLeft = WS_EDITED.map((l, i) => (i >= 19 && i <= 21 ? WS_BASE[i] : l));
-      const wsDisk = () => readFileSync(path.join(stagews.dir, 'src/ws.js'), 'utf8');
+      const wsDisk = () => readOrNull(path.join(stagews.dir, 'src/ws.js'));
       for (let i = 0; i < 50 && wsDisk() !== lines(wsLeft); i++) await new Promise((r) => setTimeout(r, 100));
       check(wsDisk() === lines(wsLeft), `${scheme}: the discard restored lines 20–22 (line 21's trailing space too) and kept lines 3 and 30`);
       await wsRow('src/other.js').click();
