@@ -3,23 +3,20 @@
 // its Blame, and the Reflog of HEAD. Everything it drives is a read (history.*, diff.file, undo.state and the reads an
 // open tab makes); the script fails if the page posts an op the registry does not call a read, or if any non-read command
 // lands in the activity log. It never registers, rescans or enables the plugin.
-// Run: CONDUCTOR_URL=http://127.0.0.1:<cc port> node harness/playwright/live-history.mjs [project[/worktree]]   (default test)
+// Run: CONDUCTOR_URL=http://127.0.0.1:<cc port> node harness/playwright/live-history.mjs project[/worktree]
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { liveTargets } from './liveTarget.mjs';
 import { BROWSER } from './resolve.mjs';
 import { OPS } from '../../src/git/ops/index.js';
 
-const cc = process.env.CONDUCTOR_URL;
-if (!cc) throw new Error('CONDUCTOR_URL is not set: point it at the live cc (see harness/playwright/README.md)');
-const health = await (await fetch(`${cc}/api/health`)).json();
-if (health.app !== 'code-conductor') throw new Error(`${cc} is not a code-conductor: ${JSON.stringify(health)}`);
+const { cc, targets: [{ project, worktree }] } = await liveTargets('live-history', process.argv.slice(2));
 
 const { bootServer, withPage } = await import(BROWSER);
 const here = path.dirname(fileURLToPath(import.meta.url));
 const outDir = path.join(here, 'out', 'live');
 mkdirSync(outDir, { recursive: true });
-const [project, worktree = null] = (process.argv[2] ?? 'test').split('/');
 const query = `?project=${encodeURIComponent(project)}${worktree ? `&worktree=${encodeURIComponent(worktree)}` : ''}`;
 const check = (cond, what) => { if (!cond) throw new Error(`live-history: ${what}`); console.log(`ok: ${what}`); };
 

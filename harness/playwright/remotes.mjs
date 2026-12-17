@@ -236,6 +236,9 @@ try {
     check(git('for-each-ref', 'refs/remotes/origin/gone') === '', 'git: origin/gone was pruned');
 
     // 10. Remove upstream: confirmed, gone from config
+    // The remote's HEAD alias: only git ≥ 2.48's fetch creates it (followRemoteHEAD), so set it for the Redo list below.
+    git('remote', 'set-head', 'upstream', 'main');
+    check(git('symbolic-ref', 'refs/remotes/upstream/HEAD') === 'refs/remotes/upstream/main', 'git: upstream/HEAD points at upstream/main');
     await remoteRow('upstream').click({ button: 'right' });
     await choose('Remove…');
     check(/Remove remote upstream\?/.test(await dialog.textContent()), 'the remove confirmation names the remote');
@@ -252,13 +255,14 @@ try {
     await remoteRow('upstream').waitFor();
     await refRow('refs/remotes/upstream/main').first().waitFor();
     check(config('remote.upstream.url') === world.upstreamDir && git('rev-parse', 'refs/remotes/upstream/main') === upMain, 'git: Undo restored upstream and its tracking ref');
+    check(git('symbolic-ref', 'refs/remotes/upstream/HEAD') === 'refs/remotes/upstream/main', 'git: Undo restored the upstream/HEAD alias');
     await shot('remove-undone-light-desktop');
     check((await slotTitle('Redo')).startsWith('Redo Remove remote upstream ('), 'the header offers Redo Remove remote upstream');
     await redoButton.click();
     const redoAsk = page.getByRole('dialog', { name: 'Redo Remove remote upstream?', exact: true });
     await redoAsk.waitFor();
     const asked = await redoAsk.getByRole('listitem').allTextContents();
-    check(JSON.stringify([...asked].sort()) === '["upstream/HEAD","upstream/main"]', `the redo confirmation lists the tracking refs it deletes, the fetch's HEAD symref included (${asked.join(', ')})`);
+    check(JSON.stringify([...asked].sort()) === '["upstream/HEAD","upstream/main"]', `the redo confirmation lists the tracking refs it deletes, the HEAD alias included (${asked.join(', ')})`);
     check(/removes the remote upstream/.test(await redoAsk.textContent()), 'the redo confirmation names the remote');
     for (const scheme of ['light', 'dark']) {
       await page.emulateMedia({ colorScheme: scheme });

@@ -5,64 +5,29 @@
 // (commit.state: operation and conflicts), what git-lfs it has (lfs.status: `lfs version` and plain git) and its git-flow
 // settings (flow.config), and opens its LFS dialog. It never calls a write
 // op (the script fails if any is posted), never registers or enables the plugin.
-// Run: CONDUCTOR_URL=http://127.0.0.1:<cc port> node harness/playwright/live.mjs [project[/worktree] …]
-// Default checkouts: code-git and test, plus each one's first worktree by name, as cc lists them at run time (worktrees
-// are created and removed per task, so a fixed list goes stale). A named checkout cc does not list is an error. Screenshots go to out/live/.
+// Run: CONDUCTOR_URL=http://127.0.0.1:<cc port> node harness/playwright/live.mjs project[/worktree] …
+// The checkouts are named on the command line, never defaulted: a named checkout cc does not list, or lists as unopenable,
+// is refused before booting (liveTarget.mjs). Screenshots go to out/live/.
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setActivity } from './activity.mjs';
+import { liveTargets } from './liveTarget.mjs';
 import { BROWSER } from './resolve.mjs';
 import { OPS } from '../../src/git/ops/index.js';
 import { NETWORK_LIMITS } from '../../src/git/remote/limits.js';
 
-const cc = process.env.CONDUCTOR_URL;
-if (!cc) throw new Error('CONDUCTOR_URL is not set: point it at the live cc (see harness/playwright/README.md)');
-/** The only way this script reaches cc: a GET. */
-const ccGet = async (p) => { const r = await fetch(`${cc}${p}`); if (!r.ok) throw new Error(`live: GET ${p} → ${r.status}`); return r.json(); };
-const health = await ccGet('/api/health');
-if (health.app !== 'code-conductor') throw new Error(`${cc} is not a code-conductor: ${JSON.stringify(health)}`);
+const { cc, ccGet, projects, targets: CHECKOUTS } = await liveTargets('live', process.argv.slice(2), { many: true });
 
 const { bootServer, withPage } = await import(BROWSER);
 const here = path.dirname(fileURLToPath(import.meta.url));
 const outDir = path.join(here, 'out', 'live');
 mkdirSync(outDir, { recursive: true });
+/** A regex matching `text` exactly (a locator's `hasText` string would match a substring). */
+const exactText = (text) => new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
 const label = (c) => (c.worktree ? `${c.project}/${c.worktree}` : c.project);
 const check = (cond, what) => { if (!cond) throw new Error(`live: ${what}`); console.log(`ok: ${what}`); };
 
-const projects = await ccGet('/api/projects');
-const DEFAULT_PROJECTS = ['code-git', 'test'];
-const byWorktreeName = (a, b) => a.worktreeName.localeCompare(b.worktreeName);
-/** Why the picker disables a cc project row (`disabledReason` in frontend/src/state/useRepos.ts), else null. */
-const disabledReason = (p) => (p.degraded ? `degraded: ${p.degraded}` : p.systemUnreachable ? p.systemUnreachable
-  : p.gitRefusal ? `git refused: ${p.gitRefusal}` : p.isGitRepo === false ? 'not a git repository' : null);
-/** The checkouts to open: the named ones (each must be a checkout cc lists), else the derived default. */
-function selectCheckouts(args) {
-  if (args.length > 0) {
-    return args.map((s) => {
-      const [project, worktree = null] = s.split('/');
-      const p = projects.find((x) => x.name === project);
-      const names = (p?.worktrees ?? []).map((w) => w.worktreeName);
-      const why = !p ? 'no such project' : disabledReason(p)
-        ?? (worktree && !names.includes(worktree) ? `${project}'s worktrees: ${names.join(', ') || 'none'}` : null);
-      if (why) throw new Error(`live: ${s} is not a checkout in cc (${why})`);
-      return { project, worktree };
-    });
-  }
-  const picked = [];
-  const reasons = [];
-  for (const name of DEFAULT_PROJECTS) {
-    const p = projects.find((x) => x.name === name);
-    const reason = !p ? 'not in cc' : disabledReason(p);
-    if (reason) { console.log(`note: ${name} skipped: ${reason}`); reasons.push(`${name}: ${reason}`); continue; }
-    picked.push({ project: name, worktree: null });
-    const first = [...(p.worktrees ?? [])].sort(byWorktreeName)[0];
-    if (first) picked.push({ project: name, worktree: first.worktreeName });
-  }
-  if (picked.length === 0) throw new Error(`live: NO_CHECKOUTS: cc lists no openable checkout of ${DEFAULT_PROJECTS.join(', ')} (${reasons.join('; ')})`);
-  return picked;
-}
-const CHECKOUTS = selectCheckouts(process.argv.slice(2));
 console.log(`checkouts: ${CHECKOUTS.map(label).join(', ')}`);
 const REMOTE_LIST_WAIT_MS = 60_000;
 
@@ -129,8 +94,11 @@ try {
       if (c.worktree && !row) { console.log(`note: ${label(c)} skipped: no longer in cc`); continue; }
       await page.getByRole('button', { name: 'Open repository', exact: true }).click();
       if (c.worktree) {
-        await dialog.getByRole('button', { name: `Show worktrees of ${c.project}` }).click();
-        await dialog.getByRole('list', { name: `Checkouts of ${c.project}` }).getByRole('button', { name: new RegExp(`^${c.worktree}`) }).click();
+        await dialog.getByRole('button', { name: `Show worktrees of ${c.project}`, exact: true }).click();
+        // A worktree button's name also holds its branch and `locked` badge: pick the row by its first span, the worktree name
+        // (a sibling row's branch span can equal this name).
+        await dialog.getByRole('list', { name: `Checkouts of ${c.project}`, exact: true }).getByRole('listitem')
+          .filter({ has: page.locator('button > span:first-child').filter({ hasText: exactText(c.worktree) }) }).getByRole('button').click();
       } else {
         await dialog.getByRole('button', { name: c.project, exact: true }).click();
       }
